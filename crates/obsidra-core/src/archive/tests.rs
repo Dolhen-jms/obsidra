@@ -897,6 +897,10 @@ fn many_kinds() {
             continue;
         }
         let made = Command::new("sh").args(["-c", line]).current_dir(t.path()).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap();
+        // Some distros build bsdtar without what it needs to write this kind.
+        if program == "bsdtar" && !made.success() {
+            continue;
+        }
         assert!(made.success(), "{name}");
         let file = t.path().join(name);
         assert!(is_archive(name) && !may_change(&file), "{name}");
