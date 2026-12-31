@@ -55,6 +55,17 @@ fn refused(job: Job) -> String {
     }
 }
 
+/// Whether set-user-id can be given here at all: the sandbox of a service may forbid it to everybody.
+fn can_mark(file: &Path) -> bool {
+    match fs::set_permissions(file, PermissionsExt::from_mode(0o6755)) {
+        Err(e) if e.raw_os_error() == Some(1) => {
+            eprintln!("left out: this system lets nobody give set-user-id");
+            false
+        }
+        r => r.is_ok() || panic!("{r:?}"),
+    }
+}
+
 fn dir() -> tempfile::TempDir {
     tempfile::tempdir().unwrap()
 }
@@ -182,8 +193,10 @@ fn editing_a_file() {
     let next = stamp(talk(&write(seen), Answer::Cancel)).unwrap();
     assert_eq!((read(&file), mode(&file)), ("new and longer".into(), 0o640));
     assert!(refused(write(seen)).contains("changed by someone else"));
-    fs::set_permissions(&file, PermissionsExt::from_mode(0o4755)).unwrap();
-    assert!(refused(write(next)).contains("rights of its owner"));
+    if can_mark(&file) {
+        fs::set_permissions(&file, PermissionsExt::from_mode(0o4755)).unwrap();
+        assert!(refused(write(next)).contains("rights of its owner"));
+    }
     fs::set_permissions(&file, PermissionsExt::from_mode(0o644)).unwrap();
     fs::hard_link(&file, t.path().join("etc/other")).unwrap();
     assert!(refused(write(next)).contains("hard links"));
@@ -280,7 +293,9 @@ fn refusals() {
     // Set-user-id is neither made nor copied, and goes when anything else changes.
     let rule = |set| Change { rule: Rule { set, ..Rule::default() }, ..Change::default() };
     assert!(refused(Job::Change { paths: vec![file.clone()], what: rule(0o4000) }).contains("rights of their owner"));
-    fs::set_permissions(&file, PermissionsExt::from_mode(0o6755)).unwrap();
+    if !can_mark(&file) {
+        return;
+    }
     good(copy(&file, &p("to")));
     assert_eq!(mode(p("to/f")), 0o755);
     let r = good(Job::Change { paths: vec![file.clone()], what: rule(0o020) });
