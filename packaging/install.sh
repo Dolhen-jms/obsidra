@@ -12,15 +12,16 @@ install -Dm644 "data/$id.Viewer.desktop" "$prefix/share/applications/$id.Viewer.
 install -Dm644 "data/$id.metainfo.xml" "$prefix/share/metainfo/$id.metainfo.xml"
 install -Dm644 "data/icons/hicolor/scalable/apps/$id.svg" "$prefix/share/icons/hicolor/scalable/apps/$id.svg"
 install -Dm644 "data/icons/hicolor/symbolic/apps/$id-symbolic.svg" "$prefix/share/icons/hicolor/symbolic/apps/$id-symbolic.svg"
-# The helper runs as root, so it only goes where nobody but root can write: never into a home folder.
+# The helper runs as root, so it only goes where nobody but root can write: never into a home folder. In a store of Nix
+# or Guix the app has to be built with OBSIDRA_LIBEXEC=$real/lib/obsidra, or it does not find the helper.
 case $real in
-/usr | /usr/local)
+/usr | /usr/local | /nix/store/?* | /gnu/store/?*)
     install -Dm755 "$admin" "$prefix/lib/obsidra/obsidra-admin"
     install -d "$prefix/share/polkit-1/actions"
     sed "s|/usr/lib/obsidra/|$real/lib/obsidra/|" "data/$id.policy" > "$prefix/share/polkit-1/actions/$id.policy"
     chmod 644 "$prefix/share/polkit-1/actions/$id.policy"
     ;;
-*) echo "Installed without the administrator helper: that needs /usr or /usr/local." >&2 ;;
+*) echo "Installed without the administrator helper: that needs /usr, /usr/local or a store of Nix or Guix." >&2 ;;
 esac
 install -Dm644 LICENSE "$prefix/share/licenses/obsidra/LICENSE"
 install -Dm644 THIRD-PARTY-LICENSES.txt "$prefix/share/licenses/obsidra/THIRD-PARTY-LICENSES.txt"

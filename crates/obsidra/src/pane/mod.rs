@@ -141,6 +141,8 @@ mod imp {
         pub failure: RefCell<Option<state::Failure>>,
         /// What the user may not do or read here goes through the helper that runs as root.
         pub admin: Cell<bool>,
+        /// Keeps the helper with root's rights.
+        pub admin_view: RefCell<Option<crate::transfers::AdminView>>,
         pub admin_bar: gtk::Revealer,
         pub monitors: RefCell<HashMap<PathBuf, gio::FileMonitor>>,
         pub live: RefCell<Option<glib::SourceId>>,
@@ -237,6 +239,7 @@ mod imp {
                 announce: Cell::default(),
                 failure: RefCell::default(),
                 admin: Cell::default(),
+                admin_view: RefCell::default(),
                 admin_bar: gtk::Revealer::new(),
                 monitors: RefCell::default(),
                 live: RefCell::default(),
@@ -311,6 +314,7 @@ mod imp {
         }
 
         fn dispose(&self) {
+            self.admin_view.take();
             self.loading.borrow().cancel();
             self.sorting.borrow().cancel();
             if let Some(work) = self.measuring.take() {
@@ -534,6 +538,10 @@ impl Pane {
 
     pub(super) fn set_admin(&self, on: bool) {
         self.imp().admin.set(on);
+        match on {
+            true => _ = self.imp().admin_view.borrow_mut().get_or_insert_with(crate::transfers::AdminView::new),
+            false => _ = self.imp().admin_view.take(),
+        }
         self.imp().admin_bar.set_reveal_child(on);
         if on { self.add_css_class("as-admin") } else { self.remove_css_class("as-admin") }
         self.emit_by_name::<()>("selection-changed", &[]);

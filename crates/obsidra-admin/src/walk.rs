@@ -51,6 +51,13 @@ impl Stat {
     pub fn is_roots(&self) -> bool {
         self.0.st_uid == 0 && self.0.st_mode & 0o022 == 0
     }
+
+    /// Only root can exchange `inside`, which is in this folder. The store of Nix belongs to root and to the group
+    /// that builds packages (mode 1775): with the sticky bit that group can add things, but not touch root's. Not so
+    /// in /tmp, where everybody can write: too much there is made to mislead.
+    pub fn keeps(&self, inside: &Stat) -> bool {
+        self.is_roots() || self.0.st_uid == 0 && self.mode() & 0o1002 == 0o1000 && inside.0.st_uid == 0
+    }
 }
 
 /// An open file or folder that is only good for looking at and for reaching what is in it.
@@ -230,8 +237,9 @@ pub fn locate(path: &Path, follow: bool) -> io::Result<Place> {
     let name = path.file_name().ok_or_else(|| other(mark!("The root folder itself can not be changed.")))?.to_owned();
     let (mut dirs, mut at) = walk(path.parent().unwrap_or(path))?;
     let dir = dirs.pop().expect("the root is always there");
-    if follow && dir.stat_at(&name)?.is_link() {
-        may_follow(&dir, &at)?;
+    let found = if follow { Some(dir.stat_at(&name)?) } else { None };
+    if let Some(link) = found.filter(Stat::is_link) {
+        may_follow(&dir, &link, &at)?;
         let target = dir.read_link(&name)?;
         // Whatever the link says is a new path, walked with the same care.
         let next = normal(&at.join(&target))?;
@@ -247,8 +255,8 @@ pub fn open_dir(path: &Path) -> io::Result<(Held, PathBuf)> {
     Ok((dirs.pop().expect("the root is always there"), at))
 }
 
-fn may_follow(dir: &Held, at: &Path) -> io::Result<()> {
-    if dir.stat()?.is_roots() {
+fn may_follow(dir: &Held, link: &Stat, at: &Path) -> io::Result<()> {
+    if dir.stat()?.keeps(link) {
         return Ok(());
     }
     Err(other(&format!("There is a link in {}, a folder that others can change. Links there are not followed as administrator: open the real folder.", at.display())))
@@ -287,8 +295,9 @@ fn walk(path: &Path) -> io::Result<(Vec<Held>, PathBuf)> {
             }
             continue;
         }
-        if here.stat_at(&name)?.is_link() {
-            may_follow(here, &at)?;
+        let link = here.stat_at(&name)?;
+        if link.is_link() {
+            may_follow(here, &link, &at)?;
             links += 1;
             if links > 40 {
                 return Err(io::Error::from_raw_os_error(libc::ELOOP));
@@ -311,4 +320,26 @@ fn walk(path: &Path) -> io::Result<(Vec<Held>, PathBuf)> {
         at.push(&name);
     }
     Ok((dirs, at))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whose_links_count() {
+        let stat = |uid: u32, mode: u32| {
+            // SAFETY: a zeroed stat is valid.
+            let mut st: libc::stat = unsafe { std::mem::zeroed() };
+            (st.st_uid, st.st_mode) = (uid, mode);
+            Stat(st)
+        };
+        let (roots, someones) = (stat(0, 0o777), stat(1000, 0o777));
+        assert!(stat(0, 0o755).keeps(&roots) && stat(0, 0o755).keeps(&someones), "nobody else can have put it there");
+        assert!(stat(0, 0o1775).keeps(&roots), "the store of Nix");
+        assert!(!stat(0, 0o1775).keeps(&someones), "made by one who builds packages");
+        assert!(!stat(0, 0o775).keeps(&roots), "can be exchanged by the group");
+        assert!(!stat(0, 0o1777).keeps(&roots), "/tmp");
+        assert!(!stat(1000, 0o755).keeps(&roots));
+    }
 }

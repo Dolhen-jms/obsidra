@@ -1,6 +1,6 @@
 [package]
 name = "obsidra-admin"
-description = "The part of Obsidra that runs as root, for one job at a time"
+description = "The part of Obsidra that runs as root, while the administrator view is open"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,4 +12,5 @@ obsidra-core = { path = "../obsidra-core" }
 serde_json = "1.0.157"
 
 [dev-dependencies]
+serde = "1.0.230"
 tempfile = "3.27.0"

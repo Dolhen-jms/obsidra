@@ -11,8 +11,13 @@ msgid "Obsidra starts this program when it needs it."
 msgstr "Obsidra দরকার হলে নিজেই এই প্রোগ্রাম চালু করে।"
 
 #: crates/obsidra-admin/src/main.rs
-msgid "The request was not understood. The app and its helper may be of different versions."
-msgstr "অনুরোধটি বোঝা যায়নি। অ্যাপ আর তার হেল্পার হয়তো আলাদা ভার্সনের।"
+#: crates/obsidra/src/transfers/admin.rs
+msgid "The administrator helper stopped before it was done. Check the files before you try again."
+msgstr "শেষ হওয়ার আগেই অ্যাডমিন হেল্পার বন্ধ হয়ে গেছে। আবার চেষ্টা করার আগে ফাইলগুলো দেখে নিন।"
+
+#: crates/obsidra-admin/src/main.rs
+msgid "The app and its administrator helper are of different versions. Close all windows of Obsidra and start it again. If that does not help, install it again."
+msgstr ""
 
 #: crates/obsidra-admin/src/main.rs
 msgid "The root folder can not be entered."
@@ -21,6 +26,10 @@ msgstr "রুট ফোল্ডারে ঢোকা যাচ্ছে ন�
 #: crates/obsidra-admin/src/main.rs
 msgid "The user who asked is not known here."
 msgstr "যিনি চেয়েছেন, তাঁকে এখানে চেনা যাচ্ছে না।"
+
+#: crates/obsidra-admin/src/main.rs
+msgid "Too many things are being done as administrator at once. Try again when some are finished."
+msgstr ""
 
 #: crates/obsidra-admin/src/walk.rs
 #: crates/obsidra-admin/src/work.rs
@@ -113,6 +122,10 @@ msgstr "সিস্টেম এই ফোল্ডারের অনুমত
 #: crates/obsidra-admin/src/work.rs
 msgid "This belongs to the running system and is not a place for files."
 msgstr "এটি চলমান সিস্টেমের অংশ, ফাইল রাখার জায়গা নয়।"
+
+#: crates/obsidra-admin/src/work.rs
+msgid "This belongs to the store of Nix or Guix, where nothing is changed by hand. Change the configuration of the system instead, and build it again."
+msgstr ""
 
 #: crates/obsidra-admin/src/work.rs
 msgid "This can not be done as administrator."
@@ -9303,10 +9316,6 @@ msgid "The administrator helper gave no answer. Try again."
 msgstr "অ্যাডমিন হেল্পার উত্তর দেয়নি। আবার চেষ্টা করুন।"
 
 #: crates/obsidra/src/transfers/admin.rs
-msgid "The administrator helper stopped before it was done. Check the files before you try again."
-msgstr "শেষ হওয়ার আগেই অ্যাডমিন হেল্পার বন্ধ হয়ে গেছে। আবার চেষ্টা করার আগে ফাইলগুলো দেখে নিন।"
-
-#: crates/obsidra/src/transfers/admin.rs
 msgid "The file {policy}/{app_id}.policy is missing, so the system does not know what Obsidra may ask for. Install Obsidra again."
 msgstr "{policy}/{app_id}.policy ফাইলটি নেই, তাই Obsidra কী চাইতে পারে সিস্টেম তা জানে না। Obsidra আবার ইনস্টল করুন।"
 
@@ -9315,8 +9324,16 @@ msgid "The helper program obsidra-admin is not installed. It comes with the pack
 msgstr "হেল্পার প্রোগ্রাম obsidra-admin ইনস্টল করা নেই। এটি Obsidra এর প্যাকেজের সাথে আসে; অ্যাডমিন হিসেবে কাজ করতে সেই প্যাকেজ ইনস্টল করুন।"
 
 #: crates/obsidra/src/transfers/admin.rs
+msgid "The helper program {helper} could be changed by others than the administrator, so it is not started. Install Obsidra again."
+msgstr ""
+
+#: crates/obsidra/src/transfers/admin.rs
 msgid "The program “pkexec” is not installed. It asks for the administrator's password. Install the package “polkit” (on Debian and Ubuntu “pkexec”)."
 msgstr "“pkexec” প্রোগ্রামটি ইনস্টল করা নেই। এটি অ্যাডমিনের পাসওয়ার্ড চায়। “polkit” প্যাকেজ ইনস্টল করুন (Debian আর Ubuntu তে “pkexec”)।"
+
+#: crates/obsidra/src/transfers/admin.rs
+msgid "The system does not know what Obsidra may ask for. Only its configuration can tell it: add the module of Obsidra and programs.obsidra.enable = true, then build the system again."
+msgstr ""
 
 #: crates/obsidra/src/transfers/admin.rs
 msgid "There is no private folder to work in: {e}"
@@ -9325,6 +9342,10 @@ msgstr "কাজ করার মতো নিজস্ব ফোল্ডা�
 #: crates/obsidra/src/transfers/admin.rs
 msgid "This is a private copy. You are asked before it replaces the original."
 msgstr "এটি আপনার নিজের কপি। আসলটির জায়গায় বসানোর আগে আপনাকে জিজ্ঞেস করা হবে।"
+
+#: crates/obsidra/src/transfers/admin.rs
+msgid "Working as administrator needs polkit. Switch it on in the configuration of your system: security.polkit.enable = true"
+msgstr ""
 
 #: crates/obsidra/src/transfers/admin.rs
 msgid "You changed your copy. Saving replaces {file} for everyone who uses this computer."

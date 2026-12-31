@@ -29,8 +29,9 @@ rustPlatform.buildRustPackage {
   };
   cargoLock.lockFile = ../Cargo.lock;
 
-  # Without obsidra-admin for now: the app looks for it below /usr only (issue 3).
-  cargoBuildFlags = [ "-p" "obsidra" ];
+  cargoBuildFlags = [ "-p" "obsidra" "-p" "obsidra-admin" ];
+  # The one place where the app looks for the helper that runs as root.
+  env.OBSIDRA_LIBEXEC = "${placeholder "out"}/lib/obsidra";
 
   nativeBuildInputs = [ pkg-config glib wrapGAppsHook4 ];
   buildInputs = [ gtk4 libadwaita librsvg adwaita-icon-theme oniguruma ];

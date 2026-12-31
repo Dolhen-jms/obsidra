@@ -53,7 +53,7 @@ To check a download, put `SHA256SUMS` from the same page next to it and run `sha
 }
 ```
 
-`programs.obsidra.portal = true` also lets other apps use its file window. Working as administrator does not work on NixOS yet ([#3](https://github.com/Dolhen-jms/obsidra/issues/3)).
+`programs.obsidra.portal = true` also lets other apps use its file window. Working as administrator needs the module: `nix run` alone can not tell polkit about Obsidra.
 
 ### From source
 

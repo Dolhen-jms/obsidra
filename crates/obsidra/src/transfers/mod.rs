@@ -36,7 +36,7 @@ pub use parts::exact_size;
 pub use properties::show as properties;
 pub use properties::show_on as properties_on;
 pub use sharing::{begin as begin_shares, is_shared};
-pub use admin::{Trouble, forget_copies, rows as rows_as_admin};
+pub use admin::{Trouble, View as AdminView, forget_copies, rows as rows_as_admin};
 
 pub const ACTIONS: &[Action] = &[
     Action { name: "undo", label: mark!("Undo"), group: mark!("Edit"), icon: "edit-undo-symbolic", keys: &["<Ctrl>z"], run: |w| if !typing(w, "text.undo") { turn_back(w, Stack::Undo, None, 0) }, enabled: Some(|_| Stack::Undo.with(|s| !s.is_empty())) },

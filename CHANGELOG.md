@@ -11,8 +11,11 @@ The first release of the fork.
 - **NixOS:** a flake with the package and a module, `programs.obsidra.enable`.
 - Every file of a release is built and tried out in the open by GitHub, with a proof of where it comes from.
 
+- **Working as administrator** needs one password for a whole visit of a folder instead of one now and then, and works on NixOS. The rights end with the view, or after five minutes without work.
+
 ### Fixed
 
+- **Security:** for some minutes after the administrator's password, any program of the same session could use the helper of Obsidra to write files as root without asking.
 - The sandbox around the programs that read foreign files works on NixOS.
 - With 7-Zip 25 and newer, unpacking an archive left an empty file where a link that points outside was refused.
 

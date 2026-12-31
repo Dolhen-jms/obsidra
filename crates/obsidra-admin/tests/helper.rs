@@ -2,35 +2,91 @@
 //! tests, which only debug builds allow. Every job here stays inside a scratch folder; what the helper
 //! refuses to touch elsewhere is tested in `work.rs`, by asking the guard without running a job.
 
-use obsidra_core::admin::{Event, Job, Say};
+use obsidra_core::admin::{Event, Hello, Job, PROTOCOL, Reply, Say, What};
 use obsidra_core::ops::info::{Change, Rule};
 use obsidra_core::ops::{Answer, Choice, Report, Request};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-fn start() -> Child {
-    Command::new(env!("CARGO_BIN_EXE_obsidra-admin")).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap()
+fn command() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_obsidra-admin"));
+    command.stdin(Stdio::piped()).stdout(Stdio::piped());
+    command
 }
 
-/// Everything it said, with `answer` for every question.
-fn talk(job: &Job, answer: Answer) -> Vec<Event> {
-    let mut child = start();
-    let mut say = child.stdin.take().unwrap();
-    writeln!(say, "{}", serde_json::to_string(job).unwrap()).unwrap();
-    let mut all = vec![];
-    for line in BufReader::new(child.stdout.take().unwrap()).lines() {
-        let event: Event = serde_json::from_str(&line.unwrap()).unwrap();
-        if let Event::Ask(_) = event {
-            writeln!(say, "{}", serde_json::to_string(&Say::Answer(Choice { answer, for_all: false })).unwrap()).unwrap();
-        }
-        all.push(event);
+/// One helper, past the greeting.
+struct Helper {
+    child: Child,
+    say: Option<ChildStdin>,
+    out: BufReader<ChildStdout>,
+}
+
+impl Helper {
+    fn new(mut command: Command) -> Self {
+        let mut child = command.spawn().unwrap();
+        let (say, out) = (child.stdin.take(), BufReader::new(child.stdout.take().unwrap()));
+        let mut helper = Helper { child, say, out };
+        helper.write(&Hello { obsidra: PROTOCOL });
+        assert!(matches!(helper.hear(), Some((0, Event::Ready))));
+        helper
     }
-    child.wait().unwrap();
+
+    fn write(&mut self, what: &impl serde::Serialize) {
+        writeln!(self.say.as_mut().unwrap(), "{}", serde_json::to_string(what).unwrap()).unwrap();
+    }
+
+    fn say(&mut self, job: u64, what: What) {
+        self.write(&Say { job, what });
+    }
+
+    fn give(&mut self, id: u64, job: &Job) {
+        self.say(id, What::Do(Box::new(job.clone())));
+    }
+
+    /// None at its end.
+    fn hear(&mut self) -> Option<(u64, Event)> {
+        let mut line = String::new();
+        self.out.read_line(&mut line).unwrap();
+        let reply: Reply = serde_json::from_str(Some(line).filter(|l| !l.is_empty())?.as_str()).unwrap();
+        Some((reply.job, reply.event))
+    }
+
+    /// Everything about one job up to its end, with `answer` for every question.
+    fn follow(&mut self, id: u64, answer: Answer) -> Vec<Event> {
+        let mut all = vec![];
+        loop {
+            let (job, event) = self.hear().expect("it stopped too early");
+            assert_eq!(job, id);
+            if let Event::Ask(_) = event {
+                self.say(id, What::Answer(Choice { answer, for_all: false }));
+            }
+            let last = matches!(event, Event::Done(_) | Event::Refused(_));
+            all.push(event);
+            if last {
+                return all;
+            }
+        }
+    }
+
+    /// Hangs up and waits for its end.
+    fn end(mut self) -> ExitStatus {
+        self.say.take();
+        while self.hear().is_some() {}
+        self.child.wait().unwrap()
+    }
+}
+
+/// Everything a helper of its own said about one job.
+fn talk(job: &Job, answer: Answer) -> Vec<Event> {
+    let mut helper = Helper::new(command());
+    helper.give(1, job);
+    let all = helper.follow(1, answer);
+    assert!(helper.end().success());
     all
 }
 
@@ -306,55 +362,121 @@ fn refusals() {
     assert_eq!(mode(p("to")) & 0o2000, 0o2000, "for folders it only means the group is passed on");
 }
 
+/// What it says to a first line, and how it ends.
+fn greet(line: &str) -> (Option<i32>, String) {
+    let mut child = command().spawn().unwrap();
+    writeln!(child.stdin.take().unwrap(), "{line}").unwrap();
+    let out = child.wait_with_output().unwrap();
+    (out.status.code(), String::from_utf8(out.stdout).unwrap())
+}
+
 #[test]
-fn nonsense_and_silence() {
-    for line in ["", "{}", "\"List\"", "{\"Run\":\"/bin/true\"}", "{\"Do\":{\"Copy\":{}}}"] {
-        let mut child = start();
-        writeln!(child.stdin.take().unwrap(), "{line}").unwrap();
-        let out = child.wait_with_output().unwrap();
-        assert_eq!(out.status.code(), Some(2));
-        assert!(String::from_utf8(out.stdout).unwrap().contains("Refused"));
+fn nonsense_and_other_versions() {
+    let job = serde_json::to_string(&Job::List("/".into())).unwrap();
+    for line in ["", "{}", "{\"obsidra\":1}", "{\"obsidra\":99}", "{\"obsidra\":2,\"run\":\"/bin/true\"}", &job] {
+        let (code, said) = greet(line);
+        assert!(code == Some(2) && said.contains("different versions") && !said.contains("Ready"), "{line}: {said}");
     }
-    // It ends when the app does, and cleans up what it was making.
+    for line in ["", "{}", "\"List\"", "{\"job\":1,\"what\":{\"Do\":{\"Run\":\"/bin/true\"}}}", "{\"job\":1,\"what\":{\"Do\":{\"Do\":{\"Copy\":{}}}}}"] {
+        let mut helper = Helper::new(command());
+        writeln!(helper.say.as_mut().unwrap(), "{line}").unwrap();
+        assert!(helper.hear().is_none(), "{line}");
+        assert!(helper.child.wait().unwrap().success());
+    }
+}
+
+#[test]
+fn a_whole_visit() {
     let t = dir();
+    let p = |n: &str| t.path().join(n);
+    put(&p("a/f"), "new");
+    put(&p("b/f"), "old");
+    let mut helper = Helper::new(command());
+    // One waits for an answer while others come and go.
+    helper.give(1, &copy(&p("a/f"), &p("b")));
+    while !matches!(helper.hear().unwrap(), (1, Event::Ask(_))) {}
+    helper.give(2, &Job::List(p("a")));
+    assert!(helper.follow(2, Answer::Cancel).iter().any(|e| matches!(e, Event::Rows(r) if r.len() == 1)));
+    helper.give(3, &Job::Do(Request::Delete(vec![p("missing")])));
+    assert!(matches!(helper.follow(3, Answer::Cancel).pop(), Some(Event::Done(r)) if r.failed.len() == 1));
+    helper.give(4, &Job::Do(Request::NewFolder(p("c"))));
+    let Some(Event::Done(made)) = helper.follow(4, Answer::Cancel).pop() else { panic!() };
+    // For one that is over, or never was.
+    helper.say(4, What::Cancel);
+    helper.say(77, What::Pause(true));
+    helper.give(5, &Job::Undo(made.undo.unwrap()));
+    assert!(matches!(helper.follow(5, Answer::Cancel).pop(), Some(Event::Done(r)) if r.failed.is_empty()));
+    assert!(!p("c").exists());
+    helper.say(1, What::Answer(Choice { answer: Answer::Replace, for_all: false }));
+    assert!(matches!(helper.follow(1, Answer::Cancel).pop(), Some(Event::Done(r)) if r.made == [p("b/f")]));
+    assert_eq!(read(p("b/f")), "new");
+
+    // Stopping one job is not the end.
+    put(&p("b/f"), "old");
+    helper.give(6, &copy(&p("a/f"), &p("b")));
+    while !matches!(helper.hear().unwrap(), (6, Event::Ask(_))) {}
+    helper.say(6, What::Cancel);
+    assert!(matches!(helper.follow(6, Answer::Replace).pop(), Some(Event::Done(r)) if r.cancelled));
+    assert_eq!(read(p("b/f")), "old");
+    helper.give(7, &Job::List(p("a")));
+    helper.follow(7, Answer::Cancel);
+    assert!(helper.end().success());
+}
+
+#[test]
+fn it_does_not_stay_behind() {
+    // After a while without a job, however long the last one took.
+    let t = dir();
+    put(&t.path().join("a/f"), "");
+    put(&t.path().join("b/f"), "");
+    let mut quick = command();
+    quick.env("OBSIDRA_ADMIN_IDLE_MS", "400");
+    let mut helper = Helper::new(quick);
+    helper.give(1, &copy(&t.path().join("a/f"), &t.path().join("b")));
+    while !matches!(helper.hear().unwrap(), (1, Event::Ask(_))) {}
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    helper.say(1, What::Answer(Choice { answer: Answer::Skip, for_all: false }));
+    helper.follow(1, Answer::Skip);
+    assert!(helper.hear().is_none(), "it ends by itself");
+    assert!(helper.child.wait().unwrap().success());
+
+    // With the app, and it cleans up what it was making.
     let from = t.path().join("from");
     fs::create_dir(&from).unwrap();
     for i in 0..20_000 {
         fs::write(from.join(i.to_string()), "x").unwrap();
     }
     fs::create_dir(t.path().join("to")).unwrap();
-    let mut child = start();
-    let mut say = child.stdin.take().unwrap();
-    writeln!(say, "{}", serde_json::to_string(&copy(&from, &t.path().join("to"))).unwrap()).unwrap();
-    let mut out = BufReader::new(child.stdout.take().unwrap());
-    out.read_line(&mut String::new()).unwrap();
-    drop(say);
-    std::io::copy(&mut out, &mut std::io::sink()).unwrap();
-    child.wait().unwrap();
+    let mut helper = Helper::new(command());
+    helper.give(1, &copy(&from, &t.path().join("to")));
+    while !matches!(helper.hear().unwrap(), (1, Event::Progress(_))) {}
+    assert!(helper.end().success());
     assert_eq!(fs::read_dir(t.path().join("to")).unwrap().count(), 0);
 }
 
 #[test]
 fn a_clean_start() {
     let t = dir();
-    let old = put(&t.path().join("a/f"), "");
-    put(&t.path().join("b/f"), "");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_obsidra-admin")).current_dir(t.path()).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    let mut say = child.stdin.take().unwrap();
-    // It waits for an answer, so there is time to look at it.
-    writeln!(say, "{}", serde_json::to_string(&copy(&old, &t.path().join("b"))).unwrap()).unwrap();
-    let mut out = BufReader::new(child.stdout.take().unwrap());
-    let mut line = String::new();
-    while !line.contains("Ask") {
-        line.clear();
-        assert!(out.read_line(&mut line).unwrap() > 0);
-    }
-    let of = |what: &str| PathBuf::from(format!("/proc/{}/{what}", child.id()));
+    let mut there = command();
+    there.current_dir(t.path()).env("OBSIDRA_TEST", "1");
+    let helper = Helper::new(there);
+    let of = |what: &str| PathBuf::from(format!("/proc/{}/{what}", helper.child.id()));
     assert_eq!(fs::read_link(of("cwd")).unwrap(), Path::new("/"));
     assert!(read(of("status")).contains("Umask:\t0077"));
-    drop(say);
-    std::io::copy(&mut out, &mut std::io::sink()).unwrap();
-    assert!(child.wait().unwrap().success());
+    assert!(helper.end().success());
+}
+
+#[test]
+fn not_for_a_terminal() {
+    // SAFETY: plain calls that make a new terminal; the descriptor is ours alone.
+    let terminal = unsafe {
+        let main = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY);
+        assert!(main >= 0 && libc::grantpt(main) == 0 && libc::unlockpt(main) == 0);
+        let name = std::ffi::CStr::from_ptr(libc::ptsname(main)).to_str().unwrap().to_owned();
+        fs::File::open(name).unwrap()
+    };
+    let out = command().stdin(terminal).stderr(Stdio::piped()).output().unwrap();
+    assert!(out.status.code() == Some(2) && out.stdout.is_empty());
 }
 
 /// The helper as real root with a real user: runs again in a namespace with ids of its own, where root is
@@ -425,7 +547,26 @@ fn as_root_for_a_user() {
     good(Job::Undo(r.undo.unwrap()));
     assert_eq!(who("sys/conf").0, 0);
 
-    // Links only count where nobody but root can make them.
+    // All of that in one process: what one job gives up, the next one still has.
+    let mut helper = Helper::new(command());
+    for (id, copy) in [(1, "home/first"), (2, "home/second")] {
+        helper.give(id, &Job::Read { file: p("sys/conf"), copy: p(copy) });
+        assert!(matches!(helper.follow(id, Answer::Cancel).pop(), Some(Event::Done(_))));
+        assert_eq!(who(copy), (uid, gid));
+    }
+    helper.give(3, &Job::Do(Request::NewFile { path: p("sys/new"), contents: vec![] }));
+    helper.follow(3, Answer::Cancel);
+    assert_eq!(who("sys/new"), (0, 0));
+    assert!(helper.end().success());
+
+    // Links only count where nobody but root can make them. The store of Nix belongs to root and a group of builders.
+    fs::create_dir(p("store")).unwrap();
+    symlink(p("sys/conf"), p("store/roots")).unwrap();
+    symlink(p("sys/conf"), p("store/built")).unwrap();
+    give("store/built");
+    fs::set_permissions(p("store"), PermissionsExt::from_mode(0o1775)).unwrap();
+    good(Job::Read { file: p("store/roots"), copy: p("home/copy4") });
+    assert!(refused(Job::Read { file: p("store/built"), copy: p("home/copy5") }).contains("link"));
     symlink("conf", p("sys/link")).unwrap();
     symlink(p("sys/conf"), p("home/link")).unwrap();
     good(Job::Read { file: p("sys/link"), copy: p("home/copy2") });

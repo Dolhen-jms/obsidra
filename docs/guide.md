@@ -60,7 +60,11 @@ sudo ufw allow 8490/tcp
 
 ## Working as administrator
 
-"Open as administrator" in the menu of a folder asks for a password and opens that folder in the same window. It needs `polkit` and one of the packages: the AppImage can not do it.
+"Open as administrator" in the menu of a folder asks for a password and opens that folder in the same window. One password is good for the whole visit: a bar above the files shows that you are administrator, and "Stop" in it, or closing the tab, gives the rights back. So do five minutes in which nothing was done as administrator; the next change asks for the password again. A copy that is still running is finished first.
+
+Outside of such a visit every job asks for itself, for example "Continue as administrator" after a copy that was not allowed.
+
+It needs `polkit` (on Debian and Ubuntu `pkexec`), a polkit agent, which most desktops bring along (on Hyprland, Sway or niri start one yourself, such as `polkit-gnome`), and one of the packages: the AppImage can not do it. On NixOS it needs the module, `programs.obsidra.enable = true`; `nix run` and `nix profile` alone can not tell polkit about Obsidra. What is in the store of Nix or Guix can be read but not changed: change the configuration of the system instead.
 
 ## In the terminal
 

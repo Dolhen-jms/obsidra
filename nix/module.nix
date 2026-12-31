@@ -17,7 +17,9 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
+    # Also brings the policy to where polkit looks, for "Open as administrator".
     environment.systemPackages = [ package ];
+    security.polkit.enable = lib.mkDefault true;
     services.dbus.packages = [ package ];
     xdg.portal.extraPortals = lib.mkIf cfg.portal [ package ];
   };
