@@ -1,12 +1,23 @@
-//! Does one job with files as root. Started by `pkexec`, after polkit asked for an administrator's
-//! password, and only ever by the app: there is nothing here for people to run.
+//! Works on files as root while the app shows a folder as administrator. Started by `pkexec`, after polkit
+//! asked for an administrator's password, and only ever by the app: there is nothing here for people to run.
 //!
 //! # Threat model
 //!
-//! Who is trusted: root, the kernel, polkit, and the person who typed the password, for the job on their
-//! screen. polkit remembers that password for a few minutes (`auth_admin_keep`), so during that time any
-//! program of the same person's session can start this helper as well. That is the deal with every polkit
-//! action of this kind, and the reason the list of jobs is closed: files only, never a command to run.
+//! Who can write any file as root can become root: a new file in `/etc/cron.d` is enough. So whoever can give
+//! this helper a job is root, and the closed list of jobs does not change that. It only keeps mistakes small.
+//! What protects the computer is who can give it one:
+//!
+//! - *The password, every time.* The policy says `auth_admin` and never `auth_admin_keep`: with that, polkit
+//!   would let every program of the same session start a helper of its own for some minutes, without asking.
+//! - *A private line.* Jobs come on the connection that the app made for this process, and from nowhere else: no
+//!   socket with a name, nothing on D-Bus, no file. It is a pair of sockets and not a pipe, because the ends of a
+//!   pipe can be opened by every program of the same user through `/proc/<app>/fd`, and sockets can not. The helper
+//!   serves as many jobs as come, so one password is enough for a visit, and it ends with the line, or after five
+//!   minutes without a job.
+//!
+//! Who is trusted: root, the kernel, polkit, and the app that the person with the password started it from. A
+//! program that already controls that app (a debugger, for example, where the system lets one attach to it)
+//! controls this as well, just as it could wait for the password itself.
 //!
 //! Who is not trusted: every other user, every other program, and the contents of any folder that
 //! somebody other than root can write to.
@@ -15,21 +26,22 @@
 //!
 //! - *Swapped folders and links.* While we work in someone's folder, they can replace a part of the path
 //!   by a link to `/etc`. So no path is ever used twice: `walk` opens it one name at a time, never through
-//!   a link, unless that link is in a folder only root can change. After that everything happens relative
-//!   to the open folder, and every step into a tree is an `openat` that refuses links.
+//!   a link, unless only root can have made that link. After that everything happens relative to the open
+//!   folder, and every step into a tree is an `openat` that refuses links.
 //! - *Hard links.* A second name for someone else's file in a user's folder must not get that file a new
 //!   owner. Files with several names there are left alone unless they belong to the folder's owner.
-//! - *New ways to become root.* Set-user-id, set-group-id on files, and file capabilities are never
-//!   created: not by copying, not by changing permissions, not by saving an edited file. What lands in
+//! - *Programs that run as root for everybody.* Set-user-id, set-group-id on files, and file capabilities are
+//!   never created: not by copying, not by changing permissions, not by saving an edited file. What lands in
 //!   a folder of root belongs to root and can not be changed by others.
 //! - *Things that are not files.* Devices are never copied or opened. `/`, the system's own top folders,
-//!   `/proc`, `/sys` and `/dev` are never deleted, moved or written to, and work stops at other drives
-//!   mounted inside a folder.
+//!   `/proc`, `/sys`, `/dev` and the stores of Nix and Guix are never deleted, moved or written to, and work
+//!   stops at other drives mounted inside a folder.
 //! - *Reading and writing for the user.* The user's side of `Read` and `Write` is opened with the user's
-//!   own rights, so the kernel decides what they may reach.
+//!   own rights, so the kernel decides what they may reach. Those rights belong to a thread, and every job has
+//!   its own, so jobs that run at the same time do not get in each other's way.
 //! - *Half a file.* Contents go into a new file next to the old one, which then takes its place at once.
 //! - *What is handed to us.* The environment, inherited files, the working folder and limits are reset
-//!   before anything else. The job comes on stdin, so it does not show up in the list of processes, and its
+//!   before anything else. Jobs come on stdin, so they do not show up in the list of processes, and their
 //!   length is limited. No program is started, ever.
 
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -38,17 +50,23 @@ mod walk;
 mod work;
 
 use obsidra_core::mark;
-use obsidra_core::admin::{Event, Job, Say};
-use obsidra_core::ops::{Answer, Choice, Control};
-use std::io::{BufRead, Read, Write};
-use std::sync::Mutex;
-use std::sync::mpsc::{Receiver, channel};
+use obsidra_core::admin::{Event, Hello, IDLE, Job, LONGEST, PROTOCOL, Reply, Say, What};
+use obsidra_core::ops::{Answer, Choice, Control, Progress};
+use std::collections::HashMap;
+use std::io::{BufRead, IsTerminal, Read, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-/// A job names files; one with a hundred thousand of them still fits.
-const LONGEST: u64 = 64 << 20;
+/// More than anybody starts by hand, and few enough for the limit on open files.
+const MOST: usize = 32;
+
+/// Time to remove what is unfinished, but never a process that stays behind.
+const PATIENCE: Duration = Duration::from_secs(20);
 
 /// The user this is done for.
+#[derive(Clone, Copy)]
 pub struct User {
     pub uid: u32,
     pub gid: u32,
@@ -56,6 +74,10 @@ pub struct User {
 
 /// Leaves nothing of what the caller set up, and finds out who that is.
 fn settle_in() -> Result<User, &'static str> {
+    // The app hands us a socket. With a terminal, a person or a script is trying things out.
+    if std::io::stdin().is_terminal() {
+        return Err(mark!("Obsidra starts this program when it needs it."));
+    }
     // SAFETY: no other thread is running yet; plain system calls with values, or with structs that live
     // until the call returns.
     unsafe {
@@ -99,9 +121,9 @@ fn settle_in() -> Result<User, &'static str> {
 static OUT: Mutex<()> = Mutex::new(());
 
 /// False when nobody listens any more.
-fn tell(event: &Event) -> bool {
+fn tell(job: u64, event: Event) -> bool {
     let _one = OUT.lock().unwrap_or_else(|e| e.into_inner());
-    let mut line = serde_json::to_vec(event).expect("events are plain data");
+    let mut line = serde_json::to_vec(&Reply { job, event }).expect("events are plain data");
     line.push(b'\n');
     let mut out = std::io::stdout().lock();
     out.write_all(&line).and_then(|()| out.flush()).is_ok()
@@ -109,31 +131,104 @@ fn tell(event: &Event) -> bool {
 
 fn read_line(input: &mut impl BufRead) -> Option<Vec<u8>> {
     let mut line = vec![];
-    let n = input.take(LONGEST).read_until(b'\n', &mut line).ok()?;
+    let n = input.take(LONGEST as u64).read_until(b'\n', &mut line).ok()?;
     (n > 0 && line.ends_with(b"\n")).then_some(line)
 }
 
-/// Listens to the app until it stops talking, which means: stop.
-fn listen(ctl: Control) -> Receiver<Choice> {
-    let (tx, rx) = channel();
-    std::thread::spawn(move || {
-        let mut input = std::io::stdin().lock();
-        while let Some(Ok(say)) = read_line(&mut input).map(|l| serde_json::from_slice(&l)) {
-            match say {
-                Say::Pause(on) => ctl.pause(on),
-                Say::Answer(choice) => _ = tx.send(choice),
+/// Seconds that also pass while the computer sleeps: a lid that was closed for an hour must not keep the rights.
+fn now() -> Duration {
+    // SAFETY: a zeroed timespec is valid, and the call only fills it.
+    unsafe {
+        let mut at: libc::timespec = std::mem::zeroed();
+        libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut at);
+        Duration::new(at.tv_sec as u64, at.tv_nsec as u32)
+    }
+}
+
+struct Running {
+    ctl: Control,
+    /// Gone when no more answers will come, which counts as "cancel".
+    answers: Option<Sender<Choice>>,
+    told: Progress,
+}
+
+struct Jobs {
+    running: HashMap<u64, Running>,
+    /// When the last one ended.
+    quiet: Duration,
+}
+
+type Shared = Arc<Mutex<Jobs>>;
+
+fn lock(jobs: &Shared) -> MutexGuard<'_, Jobs> {
+    jobs.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Reports on what runs, and ends the process when nothing has for a while.
+fn watch(jobs: Shared, idle: Duration) {
+    loop {
+        std::thread::sleep(Duration::from_millis(100).min(idle));
+        let mut all = lock(&jobs);
+        // Under the lock: a job that comes at this moment was not begun, and the app knows from that.
+        if all.running.is_empty() && now().saturating_sub(all.quiet) >= idle {
+            std::process::exit(0);
+        }
+        let mut heard = true;
+        for (id, job) in &mut all.running {
+            let progress = job.ctl.progress();
+            if progress != job.told {
+                heard &= tell(*id, Event::Progress(progress.clone()));
+                job.told = progress;
             }
         }
-        ctl.cancel();
-        drop(tx);
-        // Time to remove what is unfinished, but never a process that stays behind.
-        std::thread::sleep(Duration::from_secs(20));
-        std::process::exit(1);
+        if !heard {
+            stop(&mut all);
+        }
+    }
+}
+
+fn stop(all: &mut Jobs) {
+    for job in all.running.values_mut() {
+        job.ctl.cancel();
+        job.answers = None;
+    }
+}
+
+/// Every job has a thread of its own, started from the main one: it borrows the user's rights and gives up
+/// root's further groups, and both end with the thread.
+fn begin(jobs: &Shared, id: u64, job: Job, user: User) {
+    let (ctl, (tx, rx)) = (Control::default(), channel());
+    {
+        let mut all = lock(jobs);
+        if all.running.len() >= MOST {
+            tell(id, Event::Refused(mark!("Too many things are being done as administrator at once. Try again when some are finished.").into()));
+            return;
+        }
+        all.running.insert(id, Running { ctl: ctl.clone(), answers: Some(tx), told: Progress::default() });
+        tell(id, Event::Begun);
+    }
+    let jobs = jobs.clone();
+    std::thread::spawn(move || {
+        let last = catch_unwind(AssertUnwindSafe(|| work(id, job, &user, &ctl, rx)));
+        let mut all = lock(&jobs);
+        all.running.remove(&id);
+        all.quiet = now();
+        drop(all);
+        tell(id, last.unwrap_or_else(|_| Event::Refused(mark!("The administrator helper stopped before it was done. Check the files before you try again.").into())));
     });
-    rx
+}
+
+fn work(id: u64, job: Job, user: &User, ctl: &Control, answers: Receiver<Choice>) -> Event {
+    let ask = |conflict: &obsidra_core::ops::Conflict| {
+        tell(id, Event::Ask(Box::new(conflict.clone())));
+        answers.recv().unwrap_or(Choice { answer: Answer::Cancel, for_all: false })
+    };
+    work::run(job, user, ctl, &ask, &|event| _ = tell(id, event))
 }
 
 fn main() {
+    // Only tests are in a hurry. Read before the environment is emptied.
+    let idle = std::env::var("OBSIDRA_ADMIN_IDLE_MS").ok().filter(|_| cfg!(debug_assertions)).and_then(|t| t.parse().ok()).map_or(IDLE, Duration::from_millis);
     let user = match settle_in() {
         Ok(user) => user,
         Err(why) => {
@@ -141,28 +236,45 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let Some(job) = read_line(&mut std::io::stdin().lock()).and_then(|l| serde_json::from_slice::<Job>(&l).ok()) else {
-        tell(&Event::Refused(mark!("The request was not understood. The app and its helper may be of different versions.").into()));
+    let jobs: Shared = Arc::new(Mutex::new(Jobs { running: HashMap::new(), quiet: now() }));
+    let watched = jobs.clone();
+    std::thread::spawn(move || watch(watched, idle));
+
+    let mut input = std::io::stdin().lock();
+    if !read_line(&mut input).and_then(|l| serde_json::from_slice::<Hello>(&l).ok()).is_some_and(|h| h.obsidra == PROTOCOL) {
+        tell(0, Event::Refused(mark!("The app and its administrator helper are of different versions. Close all windows of Obsidra and start it again. If that does not help, install it again.").into()));
         std::process::exit(2);
-    };
-    let ctl = Control::default();
-    let answers = listen(ctl.clone());
-    let watched = ctl.clone();
-    std::thread::spawn(move || {
-        let mut last = watched.progress();
-        loop {
-            std::thread::sleep(Duration::from_millis(100));
-            let now = watched.progress();
-            if now != last && !tell(&Event::Progress(now.clone())) {
-                watched.cancel();
+    }
+    tell(0, Event::Ready);
+    // Anything that is not understood ends it, like the end of the input.
+    while let Some(Ok(Say { job: id, what })) = read_line(&mut input).map(|l| serde_json::from_slice(&l)) {
+        if let What::Do(job) = what {
+            if lock(&jobs).running.contains_key(&id) {
+                break;
             }
-            last = now;
+            begin(&jobs, id, *job, user);
+            continue;
         }
-    });
-    let ask = |conflict: &obsidra_core::ops::Conflict| {
-        tell(&Event::Ask(Box::new(conflict.clone())));
-        answers.recv().unwrap_or(Choice { answer: Answer::Cancel, for_all: false })
-    };
-    let last = work::run(job, &user, &ctl, &ask, &|event| _ = tell(&event));
-    std::process::exit(if tell(&last) { 0 } else { 1 });
+        // One that is over by now needs nothing any more.
+        if let Some(job) = lock(&jobs).running.get_mut(&id) {
+            match what {
+                What::Pause(on) => job.ctl.pause(on),
+                What::Answer(choice) => _ = job.answers.as_ref().map(|a| a.send(choice)),
+                What::Cancel => {
+                    job.ctl.cancel();
+                    job.answers = None;
+                }
+                What::Do(_) => unreachable!("begun above"),
+            }
+        }
+    }
+    let end = now() + PATIENCE;
+    stop(&mut lock(&jobs));
+    while !lock(&jobs).running.is_empty() {
+        if now() > end {
+            std::process::exit(1);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::process::exit(0);
 }

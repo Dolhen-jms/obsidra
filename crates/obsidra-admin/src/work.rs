@@ -19,11 +19,16 @@ use std::path::{Path, PathBuf};
 const DEEPEST: usize = 1000;
 
 /// Folders the system can not live without. What is in them may be changed; they themselves may not.
-const PILLARS: [&str; 28] = [
+const PILLARS: [&str; 31] = [
     "/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib32", "/lib64", "/opt", "/proc", "/root", "/run", "/sbin", "/srv", "/sys", "/tmp", "/usr", "/var",
     // Where /bin and /lib lead to on most systems now.
     "/usr/bin", "/usr/lib", "/usr/lib32", "/usr/lib64", "/usr/libexec", "/usr/local", "/usr/sbin", "/usr/share", "/var/lib",
+    // NixOS and Guix.
+    "/nix", "/nix/var", "/gnu",
 ];
+
+/// Where Nix and Guix keep what they built. Everything there is made from a configuration and shared between programs.
+const STORES: [&str; 2] = ["/nix/store", "/gnu/store"];
 
 type Ask<'a> = dyn Fn(&Conflict) -> Choice + 'a;
 
@@ -108,7 +113,8 @@ fn as_user<T>(user: &User, f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
         // SAFETY: plain values; -1 leaves an id as it is.
         if unsafe { libc::syscall(call, -1i64, id as i64, -1i64) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
     };
-    // SAFETY: an empty list needs no memory. Root's further groups are not needed again in this process.
+    // SAFETY: an empty list needs no memory. Root's further groups are not needed again in
+    // this thread, which ends with the job.
     if unsafe { libc::syscall(libc::SYS_setgroups, 0, std::ptr::null::<u32>()) } != 0 {
         return Err(io::Error::last_os_error());
     }
@@ -152,7 +158,7 @@ fn take_back(copy: &Path, file: &Path, seen: Stamp, user: &User, ctl: &Control) 
         at.dir.read(&at.name)
     })?;
     let place = locate(file, true)?;
-    not_the_kernels(&place)?;
+    not_the_systems(&place)?;
     let old = place.dir.read(&place.name)?;
     let st = old.metadata()?;
     let unchanged = |st: &std::fs::Metadata| if Stamp::from(st) == seen { Ok(()) } else { Err(other(mark!("The file was changed by someone else since you opened it, so your version was not saved over theirs."))) };
@@ -220,16 +226,19 @@ fn temp_name() -> OsString {
     format!("{}{:x}-{:x}.part", ops::TEMP, std::process::id(), NEXT.fetch_add(1, Relaxed)).into()
 }
 
-fn not_the_kernels(place: &Place) -> io::Result<()> {
+fn not_the_systems(place: &Place) -> io::Result<()> {
     if place.dir.is_kernels() || ["/proc", "/sys", "/dev"].iter().any(|p| place.path.starts_with(p)) {
         return Err(other(mark!("This belongs to the running system and is not a place for files.")));
+    }
+    if STORES.iter().any(|p| place.path.starts_with(p)) {
+        return Err(other(mark!("This belongs to the store of Nix or Guix, where nothing is changed by hand. Change the configuration of the system instead, and build it again.")));
     }
     Ok(())
 }
 
 /// Whether the thing itself may be deleted, moved, replaced or given away.
 fn may_go(place: &Place) -> io::Result<()> {
-    not_the_kernels(place)?;
+    not_the_systems(place)?;
     if PILLARS.iter().any(|p| place.path == Path::new(p)) {
         return Err(other(mark!("The system can not run without this folder, so it stays as it is.")));
     }
@@ -386,7 +395,7 @@ impl Work<'_> {
     /// A name for something new.
     fn fresh(&self, path: &Path) -> io::Result<Place> {
         let place = locate(path, false)?;
-        not_the_kernels(&place)?;
+        not_the_systems(&place)?;
         match names::problem(&place.name) {
             Some(problem) => Err(other(problem)),
             None => Ok(place),
@@ -416,7 +425,7 @@ impl Work<'_> {
             self.one(source, |w| {
                 let place = locate(source, false)?;
                 let target = Place { dir: dir.enter(OsStr::new("."))?, name: place.name.clone(), path: at.join(&place.name) };
-                not_the_kernels(&target)?;
+                not_the_systems(&target)?;
                 w.put(place, target, moving)
             });
         }
@@ -425,6 +434,8 @@ impl Work<'_> {
 
     /// Decides about one item, asks when something is in its place, and does it.
     fn put(&mut self, from: Place, mut to: Place, moving: bool) -> io::Result<()> {
+        // For everything inside merged folders too: /nix may be written to, /nix/store in it not.
+        not_the_systems(&to)?;
         if moving {
             may_go(&from)?;
         }
@@ -755,7 +766,7 @@ impl Work<'_> {
         if PILLARS.iter().any(|p| place.path == Path::new(p)) {
             return Err(other(mark!("The system relies on the permissions of this folder, so they stay as they are.")));
         }
-        not_the_kernels(&place)?;
+        not_the_systems(&place)?;
         let whole = [what.rule].into_iter().chain(what.inside.into_iter().flat_map(|(a, b)| [a, b]));
         if whole.into_iter().any(|r| r.set & 0o4000 != 0) {
             return Err(other(mark!("Obsidra does not make programs that run with the rights of their owner.")));
@@ -809,7 +820,7 @@ impl Work<'_> {
             Step::Moved { from, to } => {
                 let (now, mut back) = (locate(to, false)?, locate(from, false)?);
                 may_go(&now)?;
-                not_the_kernels(&back)?;
+                not_the_systems(&back)?;
                 if back.dir.find(&back.name)?.is_some() {
                     return Err(io::Error::from_raw_os_error(libc::EEXIST));
                 }
@@ -839,7 +850,7 @@ impl Work<'_> {
             }
             Step::Access { path, mode, uid, gid } => {
                 let place = locate(path, false)?;
-                not_the_kernels(&place)?;
+                not_the_systems(&place)?;
                 let held = place.dir.hold(&place.name)?;
                 let st = held.stat()?;
                 is_theirs(&place.dir.stat()?, &st)?;
@@ -880,6 +891,32 @@ mod tests {
             assert!(guard(path).is_err(), "{path}");
         }
         assert!(guard("/etc/hostname").is_ok());
+        // Whether or not this computer has them.
+        let place = |path: &str| Place { dir: open_dir(Path::new("/")).unwrap().0, name: "x".into(), path: path.into() };
+        for path in ["/nix", "/nix/var", "/gnu", "/nix/store", "/gnu/store", "/nix/store/abc-x/etc/conf"] {
+            assert!(may_go(&place(path)).is_err(), "{path}");
+        }
+        assert!(may_go(&place("/nix/var/x")).is_ok() && may_go(&place("/nix/storehouse")).is_ok());
+    }
+
+    /// Merging comes down to `put` for each thing inside, under the path it will have.
+    #[test]
+    fn merging_stays_out_of_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["from", "to"] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        std::fs::create_dir(dir.path().join("from/x")).unwrap();
+        let real = dir.path().canonicalize().unwrap();
+        // The folder is a scratch one, only the path says that it is the store.
+        let place = |name: &str, path: &str| Place { dir: open_dir(&real.join(name)).unwrap().0, name: "x".into(), path: path.into() };
+        let ctl = Control::default();
+        let ask = |_: &Conflict| -> Choice { unreachable!() };
+        let mut work = Work { ctl: &ctl, ask: &ask, answers: HashMap::new(), report: Report::default(), steps: vec![] };
+        assert!(work.put(place("from", "/from/x"), place("to", "/nix/store/x"), false).is_err());
+        assert!(!real.join("to/x").exists());
+        assert!(work.put(place("from", "/from/x"), place("to", "/elsewhere/x"), false).is_ok());
+        assert!(real.join("to/x").exists());
     }
 
     #[test]

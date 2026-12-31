@@ -9,7 +9,10 @@
       forAll = f: nixpkgs.lib.genAttrs systems (s: f nixpkgs.legacyPackages.${s});
     in {
       packages = forAll (pkgs: { default = pkgs.callPackage ./nix/package.nix { }; });
-      checks = forAll (pkgs: { package = self.packages.${pkgs.stdenv.hostPlatform.system}.default; });
+      checks = forAll (pkgs: {
+        package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        admin = import ./nix/test-admin.nix { inherit self pkgs; };
+      });
       nixosModules.default = import ./nix/module.nix self;
 
       devShells = forAll (pkgs:

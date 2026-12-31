@@ -6,22 +6,57 @@ use crate::pane::Pane;
 use crate::window::Window;
 use adw::prelude::*;
 use gtk::{gio, glib};
-use obsidra_core::admin::{Event, Job, Say, Stamp};
+use obsidra_core::admin::{Event, Hello, Job, LONGEST, PROTOCOL, Reply, Say, Stamp, What};
 use obsidra_core::ops::{Control, Failure, Report};
 use obsidra_core::{Cancel, Entry};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::net::Shutdown;
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::{Relaxed, SeqCst}};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Condvar, Mutex, TryLockError};
+use std::time::{Duration, Instant};
 
 /// Fixed on purpose: what runs as root is never looked up in PATH or taken from the environment.
 const HELPERS: [&str; 2] = ["/usr/lib/obsidra/obsidra-admin", "/usr/local/lib/obsidra/obsidra-admin"];
-const PKEXEC: [&str; 2] = ["/usr/bin/pkexec", "/bin/pkexec"];
-const POLICY: [&str; 2] = ["/usr/share/polkit-1/actions", "/usr/local/share/polkit-1/actions"];
+/// The folder of the helper in a package that has it elsewhere (NixOS, Guix), named when the app is built.
+const LIBEXEC: Option<&str> = option_env!("OBSIDRA_LIBEXEC");
+/// NixOS and Guix keep the programs that may become root in folders of their own.
+const PKEXEC: [&str; 4] = ["/run/wrappers/bin/pkexec", "/run/privileged/bin/pkexec", "/usr/bin/pkexec", "/bin/pkexec"];
+const POLICY: [&str; 4] = ["/usr/share/polkit-1/actions", "/usr/local/share/polkit-1/actions", "/run/current-system/sw/share/polkit-1/actions", "/run/current-system/profile/share/polkit-1/actions"];
+
+fn helper() -> Option<PathBuf> {
+    let known = LIBEXEC.map(|dir| Path::new(dir).join("obsidra-admin"));
+    known.into_iter().chain(HELPERS.iter().filter(|_| LIBEXEC.is_none()).map(PathBuf::from)).find(|p| p.is_file())
+}
+
+/// Owner and mode of a folder and of what is in it: whether only root can exchange that. The store of Nix can be
+/// written to by the group that builds packages, but its sticky bit keeps them from touching what is root's.
+fn is_kept(dir: (u32, u32), inside: (u32, u32)) -> bool {
+    dir.0 == 0 && inside.0 == 0 && (dir.1 & 0o022 == 0 || dir.1 & 0o1002 == 0o1000)
+}
+
+/// The folder or file through which somebody else than root could change this program, or put another one in its place.
+fn weak_spot(program: &Path) -> Option<PathBuf> {
+    let of = |path: &Path| std::fs::symlink_metadata(path).ok().map(|m| (m.uid(), m.mode()));
+    let Ok(real) = program.canonicalize() else { return Some(program.into()) };
+    if !of(&real).is_some_and(|(uid, mode)| uid == 0 && mode & 0o022 == 0) {
+        return Some(real);
+    }
+    // Both ways to it: the one with links and the one without.
+    let kept = |inside: &Path, dir: &Path| match (dir.metadata(), of(inside)) {
+        (Ok(dir), Some(inside)) => is_kept((dir.uid(), dir.mode()), inside),
+        _ => false,
+    };
+    [program, &real].into_iter().flat_map(|path| path.ancestors().zip(path.ancestors().skip(1))).find(|(inside, dir)| !kept(inside, dir)).map(|(_, dir)| dir.into())
+}
 
 /// The command that starts the helper, or a sentence about what is missing.
 fn command() -> Result<Command, String> {
@@ -30,78 +65,268 @@ fn command() -> Result<Command, String> {
     if let Some(helper) = std::env::var_os("OBSIDRA_ADMIN_HELPER") {
         return Ok(Command::new(helper));
     }
-    let there = |list: &[&str]| list.iter().find(|p| Path::new(p).is_file()).map(|p| p.to_string());
-    let pkexec = there(&PKEXEC).ok_or(t!("The program “pkexec” is not installed. It asks for the administrator's password. Install the package “polkit” (on Debian and Ubuntu “pkexec”)."))?;
-    let helper = there(&HELPERS).ok_or(t!("The helper program obsidra-admin is not installed. It comes with the packages of Obsidra; install one of those to work as administrator."))?;
-    if !POLICY.iter().any(|dir| Path::new(dir).join(format!("{}.policy", crate::APP_ID)).is_file()) {
-        return Err(t!("The file {policy}/{app_id}.policy is missing, so the system does not know what Obsidra may ask for. Install Obsidra again.", policy = POLICY[0], app_id = crate::APP_ID));
+    // Such a system is made from its configuration, and installing a package by hand would not help.
+    let configure = LIBEXEC.map(|_| t!("The system does not know what Obsidra may ask for. Only its configuration can tell it: add the module of Obsidra and programs.obsidra.enable = true, then build the system again."));
+    let pkexec = PKEXEC.iter().find(|p| Path::new(p).is_file()).ok_or(configure.unwrap_or_else(|| {
+        t!("The program “pkexec” is not installed. It asks for the administrator's password. Install the package “polkit” (on Debian and Ubuntu “pkexec”).")
+    }))?;
+    let helper = helper().ok_or(t!("The helper program obsidra-admin is not installed. It comes with the packages of Obsidra; install one of those to work as administrator."))?;
+    if let Some(place) = weak_spot(&helper) {
+        return Err(t!("Others than the administrator can change {place}, so the helper program {helper} is not started. Only root may own it and write there.", place = place.display(), helper = helper.display()));
+    }
+    // It has to name this helper: a policy of another version would let the system ask for something vague.
+    let name = format!("{}.policy", crate::APP_ID);
+    let wanted = format!(">{}<", helper.display());
+    if !POLICY.iter().any(|dir| std::fs::read_to_string(Path::new(dir).join(&name)).is_ok_and(|p| p.contains(&wanted))) {
+        return Err(configure.map_or_else(|| t!("The file {policy}/{app_id}.policy is missing, so the system does not know what Obsidra may ask for. Install Obsidra again.", policy = POLICY[0], app_id = crate::APP_ID), Into::into));
     }
     let mut command = Command::new(pkexec);
     command.arg("--disable-internal-agent").arg(helper);
     Ok(command)
 }
 
+#[derive(Clone)]
 pub enum Trouble {
     /// The password dialog was closed.
     Dismissed,
     Failed(String),
 }
 
-/// Runs one job and blocks until it is over; for worker threads.
-pub fn talk(job: &Job, control: &Control, ask: &Ask, mut hear: impl FnMut(Event)) -> Result<Report, Trouble> {
-    let failed = |text: String| Trouble::Failed(text);
-    let mut child = command().map_err(failed)?.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| failed(t!("The administrator helper could not be started: {e}", e)))?;
-    let say = Arc::new(Mutex::new(child.stdin.take()));
-    let send = |what: &[u8]| {
-        if let Some(to) = say.lock().unwrap().as_mut() {
-            // When it is gone, the reading below finds out.
-            let _ = to.write_all(what).and_then(|()| to.write_all(b"\n")).and_then(|()| to.flush());
-        }
-    };
-    send(&serde_json::to_vec(job).expect("plain data"));
-    let over = Arc::new(AtomicBool::new(false));
-    let watcher = {
-        let (say, over, control) = (say.clone(), over.clone(), control.clone());
-        std::thread::spawn(move || {
-            let mut paused = false;
-            while !over.load(Relaxed) {
-                if control.canceller().is_cancelled() {
-                    // The end of its input tells the helper to stop and clean up.
-                    say.lock().unwrap().take();
-                    return;
-                }
-                if control.is_paused() != paused {
-                    paused = !paused;
-                    let line = serde_json::to_string(&Say::Pause(paused)).expect("plain data") + "\n";
-                    let _ = say.lock().unwrap().as_mut().map(|s| s.write_all(line.as_bytes()));
-                }
-                std::thread::sleep(Duration::from_millis(60));
-            }
-        })
-    };
-    let mut result = None;
-    for line in BufReader::new(child.stdout.take().expect("piped")).lines() {
-        let Ok(event) = line.map_err(|_| ()).and_then(|l| serde_json::from_str::<Event>(&l).map_err(|_| ())) else { break };
-        match event {
-            Event::Progress(p) => control.mirror(&p),
-            Event::Ask(conflict) => send(&serde_json::to_vec(&Say::Answer(ask(&conflict))).expect("plain data")),
-            Event::Done(report) => result = Some(Ok(report)),
-            Event::Refused(why) => result = Some(Err(failed(tr(&why).into()))),
-            other => hear(other),
+fn stopped() -> Trouble {
+    Trouble::Failed(t!("The administrator helper stopped before it was done. Check the files before you try again.").into())
+}
+
+// ---- one helper for as long as a folder is shown as administrator
+
+enum Stage {
+    /// For the password.
+    Asking,
+    Ready,
+    Over(Trouble),
+}
+
+/// What the thread that listens to the helper shares with those who wait for it.
+struct Line {
+    stage: Mutex<Stage>,
+    turn: Condvar,
+    jobs: Mutex<HashMap<u64, Sender<Event>>>,
+}
+
+/// A helper that runs as root. It ends when the last job is done with this and no view keeps it.
+struct Session {
+    say: Mutex<UnixStream>,
+    line: Arc<Line>,
+    next: AtomicU64,
+    /// Until it ended.
+    child: Arc<Mutex<Option<Child>>>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        // Closing alone would not reach the helper: the thread that listens holds the same socket.
+        let _ = self.say.get_mut().map(|s| s.shutdown(Shutdown::Write));
+    }
+}
+
+/// The one that the views share.
+static OPEN: Mutex<Option<Arc<Session>>> = Mutex::new(None);
+static VIEWS: AtomicUsize = AtomicUsize::new(0);
+/// Two password dialogs at once would only confuse.
+static ASKING: Mutex<()> = Mutex::new(());
+
+/// Held by a pane while it works as administrator. The rights end with the last one, or with the job that still runs then.
+pub struct View(());
+
+impl View {
+    pub fn new() -> Self {
+        VIEWS.fetch_add(1, SeqCst);
+        View(())
+    }
+}
+
+impl Drop for View {
+    fn drop(&mut self) {
+        if VIEWS.fetch_sub(1, SeqCst) == 1 {
+            drop(OPEN.lock().unwrap().take());
         }
     }
-    over.store(true, Relaxed);
-    say.lock().unwrap().take();
-    let mut complaint = String::new();
-    let _ = child.stderr.take().expect("piped").take(4096).read_to_string(&mut complaint);
-    let status = child.wait();
-    let _ = watcher.join();
-    result.unwrap_or_else(|| Err(match status.ok().and_then(|s| s.code()) {
+}
+
+/// How often a waiting job looks whether it was cancelled or paused.
+const LOOK: Duration = Duration::from_millis(60);
+/// After "cancel" the helper removes what is unfinished. A dead network drive must not hold us longer.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+impl Session {
+    fn start() -> Result<Session, Trouble> {
+        let failed = |e: std::io::Error| Trouble::Failed(t!("The administrator helper could not be started: {e}", e));
+        // Not pipes: every program of the user can open those through /proc and would be root with ours.
+        let (ours, theirs) = UnixStream::pair().map_err(failed)?;
+        let theirs = OwnedFd::from(theirs);
+        let mut command = command().map_err(Trouble::Failed)?;
+        let mut child = command.stdin(theirs.try_clone().map_err(failed)?).stdout(theirs).stderr(Stdio::piped()).spawn().map_err(failed)?;
+        // It holds the helper's end, and the end of that is how we notice the helper's.
+        drop(command);
+        let line = Arc::new(Line { stage: Mutex::new(Stage::Asking), turn: Condvar::new(), jobs: Mutex::default() });
+        let (heard, from) = (line.clone(), ours.try_clone().map_err(failed)?);
+        let stderr = child.stderr.take().expect("piped");
+        let child = Arc::new(Mutex::new(Some(child)));
+        let ended = child.clone();
+        std::thread::spawn(move || {
+            let mut refused = None;
+            for text in BufReader::new(from).lines() {
+                let Some(Reply { job, event }) = text.ok().and_then(|l| serde_json::from_str(&l).ok()) else { break };
+                match event {
+                    Event::Ready => {
+                        *heard.stage.lock().unwrap() = Stage::Ready;
+                        heard.turn.notify_all();
+                    }
+                    Event::Refused(why) if job == 0 => refused = Some(Trouble::Failed(tr(&why).into())),
+                    // Whoever asked may be gone.
+                    event => if let Some(to) = heard.jobs.lock().unwrap().get(&job) {
+                        let _ = to.send(event);
+                    }
+                }
+            }
+            let mut complaint = String::new();
+            let _ = stderr.take(4096).read_to_string(&mut complaint);
+            let child = ended.lock().unwrap().take();
+            let code = child.and_then(|mut c| c.wait().ok()).and_then(|s| s.code());
+            // First the stage and then the jobs: `run` looks in the other order.
+            *heard.stage.lock().unwrap() = Stage::Over(refused.unwrap_or_else(|| why_not(code, &complaint)));
+            heard.turn.notify_all();
+            heard.jobs.lock().unwrap().clear();
+        });
+        let session = Session { say: Mutex::new(ours), line, next: AtomicU64::new(1), child };
+        session.send(&Hello { obsidra: PROTOCOL });
+        Ok(session)
+    }
+
+    fn send(&self, what: &impl serde::Serialize) {
+        let mut line = serde_json::to_vec(what).expect("plain data");
+        line.push(b'\n');
+        // When it is gone, the listening finds out.
+        let _ = self.say.lock().unwrap().write_all(&line);
+    }
+
+    fn is_ready(&self) -> bool {
+        matches!(*self.line.stage.lock().unwrap(), Stage::Ready)
+    }
+
+    /// Until the password was typed.
+    fn wait(&self, control: &Control) -> Result<(), Trouble> {
+        let mut stage = self.line.stage.lock().unwrap();
+        loop {
+            match &*stage {
+                Stage::Ready => return Ok(()),
+                Stage::Over(why) => return Err(why.clone()),
+                Stage::Asking if control.canceller().is_cancelled() => {
+                    // Closes the password dialog. Once pkexec became the helper this fails, and that ends with its line.
+                    if let Some(child) = self.child.lock().unwrap().as_mut() {
+                        let _ = child.kill();
+                    }
+                    return Err(Trouble::Dismissed);
+                }
+                Stage::Asking => stage = self.line.turn.wait_timeout(stage, LOOK).unwrap().0,
+            }
+        }
+    }
+
+    /// None when the helper ended before it touched the job, so that another one can do it.
+    fn run(&self, job: &Job, control: &Control, ask: &Ask, hear: &mut dyn FnMut(Event)) -> Option<Result<Report, Trouble>> {
+        let id = self.next.fetch_add(1, Relaxed);
+        let (tx, events) = channel();
+        self.line.jobs.lock().unwrap().insert(id, tx);
+        let done = self.is_ready().then(|| self.follow(id, job, control, ask, hear, &events)).flatten();
+        self.line.jobs.lock().unwrap().remove(&id);
+        done
+    }
+
+    fn follow(&self, id: u64, job: &Job, control: &Control, ask: &Ask, hear: &mut dyn FnMut(Event), events: &Receiver<Event>) -> Option<Result<Report, Trouble>> {
+        let say = |what| self.send(&Say { job: id, what });
+        let first = Say { job: id, what: What::Do(Box::new(job.clone())) };
+        // The helper would stop everything over a line that has no end.
+        if serde_json::to_vec(&first).expect("plain data").len() >= LONGEST {
+            return Some(Err(Trouble::Failed(t!("This is too much for one step as administrator. Do it in smaller parts, or save it in a folder of your own and copy it from there.").into())));
+        }
+        self.send(&first);
+        let (mut begun, mut paused, mut cancelled) = (false, false, None::<Instant>);
+        loop {
+            match events.recv_timeout(LOOK) {
+                Ok(Event::Begun) => begun = true,
+                Ok(Event::Progress(p)) => control.mirror(&p),
+                Ok(Event::Ask(conflict)) => say(What::Answer(ask(&conflict))),
+                Ok(Event::Done(report)) => return Some(Ok(report)),
+                Ok(Event::Refused(why)) => return Some(Err(Trouble::Failed(tr(&why).into()))),
+                Ok(other) => hear(other),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return begun.then(|| Err(stopped())),
+            }
+            match cancelled {
+                None if control.canceller().is_cancelled() => {
+                    say(What::Cancel);
+                    cancelled = Some(Instant::now());
+                }
+                Some(since) if since.elapsed() > PATIENCE => return Some(Err(stopped())),
+                _ => {}
+            }
+            if control.is_paused() != paused {
+                paused = !paused;
+                say(What::Pause(paused));
+            }
+        }
+    }
+}
+
+/// Why the helper ended.
+fn why_not(code: Option<i32>, complaint: &str) -> Trouble {
+    match code {
         Some(126) => Trouble::Dismissed,
-        Some(127) if complaint.contains("agent") => failed(t!("Nothing on this desktop can ask for the administrator's password. Start a polkit agent, for example polkit-kde-agent or polkit-gnome.").into()),
-        Some(127) => failed(t!("You were not allowed to work as administrator. The password was wrong too often, or your account is not an administrator.").into()),
-        _ => failed(t!("The administrator helper stopped before it was done. Check the files before you try again.").into()),
-    }))
+        Some(127) if complaint.contains("agent") => Trouble::Failed(t!("Nothing on this desktop can ask for the administrator's password. Start a polkit agent, for example polkit-kde-agent or polkit-gnome.").into()),
+        Some(127) => Trouble::Failed(t!("You were not allowed to work as administrator. The password was wrong too often, or your account is not an administrator.").into()),
+        // The one before this protocol answers in a way we do not read, and complains about nothing.
+        Some(2) if complaint.is_empty() => Trouble::Failed(t!("The app and its administrator helper are of different versions. Close all windows of Obsidra and start it again. If that does not help, install it again.").into()),
+        _ => stopped(),
+    }
+}
+
+/// The helper of the open views, or a new one after the password. Without a view it is for one job only.
+fn session(control: &Control) -> Result<Arc<Session>, Trouble> {
+    let open = || OPEN.lock().unwrap().clone().filter(|s| s.is_ready());
+    if let Some(session) = open() {
+        return Ok(session);
+    }
+    let _one = loop {
+        match ASKING.try_lock() {
+            Ok(one) => break one,
+            Err(TryLockError::Poisoned(one)) => break one.into_inner(),
+            Err(TryLockError::WouldBlock) if control.canceller().is_cancelled() => return Err(Trouble::Dismissed),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(LOOK),
+        }
+    };
+    // Someone else may have asked in the meantime.
+    if let Some(session) = open() {
+        return Ok(session);
+    }
+    let session = Arc::new(Session::start()?);
+    session.wait(control)?;
+    let mut open = OPEN.lock().unwrap();
+    // Under the lock, as the last view that goes empties it.
+    if VIEWS.load(SeqCst) > 0 {
+        *open = Some(session.clone());
+    }
+    Ok(session)
+}
+
+/// Runs one job and blocks until it is over; for worker threads.
+pub fn talk(job: &Job, control: &Control, ask: &Ask, mut hear: impl FnMut(Event)) -> Result<Report, Trouble> {
+    // The helper may end, after minutes without work, in the very moment it gets this.
+    for _ in 0..2 {
+        if let Some(done) = session(control)?.run(job, control, ask, &mut hear) {
+            return done;
+        }
+    }
+    Err(stopped())
 }
 
 /// The same for the transfers panel, where everything is a report.
@@ -297,3 +522,28 @@ pub fn can_open(window: &Window) -> bool {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn who_can_exchange_the_helper() {
+        let (root, someone) = ((0, 0o40755), (1000, 0o40755));
+        assert!(is_kept((0, 0o40755), root));
+        assert!(is_kept((0, 0o41775), root), "the store of Nix");
+        assert!(!is_kept((0, 0o41775), someone) && !is_kept((0, 0o40755), someone));
+        assert!(!is_kept((0, 0o40775), root) && !is_kept((0, 0o41777), root) && !is_kept(someone, root));
+        // Links on the way are fine as long as they are root's.
+        assert!(weak_spot(Path::new("/proc/self/exe")).is_some());
+        let mine = tempfile::NamedTempFile::new().unwrap();
+        assert!(weak_spot(mine.path()).is_some());
+    }
+
+    #[test]
+    fn the_password_is_never_remembered() {
+        let policy = include_str!("../../../../data/io.github.maremon7415.Obsidra.policy");
+        assert!(policy.contains("<allow_active>auth_admin</allow_active>") && policy.contains("<allow_inactive>no</allow_inactive>") && policy.contains("<allow_any>no</allow_any>"));
+        assert!(!policy.contains("_keep"));
+    }
+}

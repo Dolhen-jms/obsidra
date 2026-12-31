@@ -36,7 +36,7 @@ pub use parts::exact_size;
 pub use properties::show as properties;
 pub use properties::show_on as properties_on;
 pub use sharing::{begin as begin_shares, is_shared};
-pub use admin::{Trouble, forget_copies, rows as rows_as_admin};
+pub use admin::{Trouble, View as AdminView, forget_copies, rows as rows_as_admin};
 
 pub const ACTIONS: &[Action] = &[
     Action { name: "undo", label: mark!("Undo"), group: mark!("Edit"), icon: "edit-undo-symbolic", keys: &["<Ctrl>z"], run: |w| if !typing(w, "text.undo") { turn_back(w, Stack::Undo, None, 0) }, enabled: Some(|_| Stack::Undo.with(|s| !s.is_empty())) },
@@ -188,6 +188,8 @@ fn go(window: &Window, requests: Vec<Request>, admin: bool) {
                 control.verify(prefs.verify_copies);
             }
             let mut all = Report::default();
+            // One password for all of them, also outside of an administrator view.
+            let _view = admin.then(admin::View::new);
             for request in &requests {
                 if !all.cancelled {
                     all.absorb(if admin { admin::report(&wire::Job::Do(request.clone()), control, ask) } else { queue::run(id, request, control, ask, prefs.queue_transfers) });

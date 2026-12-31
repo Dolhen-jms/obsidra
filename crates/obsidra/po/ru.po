@@ -11,7 +11,13 @@ msgid "Obsidra starts this program when it needs it."
 msgstr ""
 
 #: crates/obsidra-admin/src/main.rs
-msgid "The request was not understood. The app and its helper may be of different versions."
+#: crates/obsidra/src/transfers/admin.rs
+msgid "The administrator helper stopped before it was done. Check the files before you try again."
+msgstr ""
+
+#: crates/obsidra-admin/src/main.rs
+#: crates/obsidra/src/transfers/admin.rs
+msgid "The app and its administrator helper are of different versions. Close all windows of Obsidra and start it again. If that does not help, install it again."
 msgstr ""
 
 #: crates/obsidra-admin/src/main.rs
@@ -20,6 +26,10 @@ msgstr ""
 
 #: crates/obsidra-admin/src/main.rs
 msgid "The user who asked is not known here."
+msgstr ""
+
+#: crates/obsidra-admin/src/main.rs
+msgid "Too many things are being done as administrator at once. Try again when some are finished."
 msgstr ""
 
 #: crates/obsidra-admin/src/walk.rs
@@ -112,6 +122,10 @@ msgstr ""
 
 #: crates/obsidra-admin/src/work.rs
 msgid "This belongs to the running system and is not a place for files."
+msgstr ""
+
+#: crates/obsidra-admin/src/work.rs
+msgid "This belongs to the store of Nix or Guix, where nothing is changed by hand. Change the configuration of the system instead, and build it again."
 msgstr ""
 
 #: crates/obsidra-admin/src/work.rs
@@ -9345,6 +9359,10 @@ msgid "Nothing on this desktop can ask for the administrator's password. Start a
 msgstr ""
 
 #: crates/obsidra/src/transfers/admin.rs
+msgid "Others than the administrator can change {place}, so the helper program {helper} is not started. Only root may own it and write there."
+msgstr ""
+
+#: crates/obsidra/src/transfers/admin.rs
 msgid "Save as administrator"
 msgstr ""
 
@@ -9369,10 +9387,6 @@ msgid "The administrator helper gave no answer. Try again."
 msgstr ""
 
 #: crates/obsidra/src/transfers/admin.rs
-msgid "The administrator helper stopped before it was done. Check the files before you try again."
-msgstr ""
-
-#: crates/obsidra/src/transfers/admin.rs
 msgid "The file {policy}/{app_id}.policy is missing, so the system does not know what Obsidra may ask for. Install Obsidra again."
 msgstr ""
 
@@ -9385,11 +9399,19 @@ msgid "The program “pkexec” is not installed. It asks for the administrator'
 msgstr ""
 
 #: crates/obsidra/src/transfers/admin.rs
+msgid "The system does not know what Obsidra may ask for. Only its configuration can tell it: add the module of Obsidra and programs.obsidra.enable = true, then build the system again."
+msgstr ""
+
+#: crates/obsidra/src/transfers/admin.rs
 msgid "There is no private folder to work in: {e}"
 msgstr ""
 
 #: crates/obsidra/src/transfers/admin.rs
 msgid "This is a private copy. You are asked before it replaces the original."
+msgstr ""
+
+#: crates/obsidra/src/transfers/admin.rs
+msgid "This is too much for one step as administrator. Do it in smaller parts, or save it in a folder of your own and copy it from there."
 msgstr ""
 
 #: crates/obsidra/src/transfers/admin.rs
