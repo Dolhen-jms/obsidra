@@ -5,6 +5,9 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 # One build folder for the repository and all its worktrees (the flake sets it too).
 export CARGO_TARGET_DIR := env_var_or_default("CARGO_TARGET_DIR", env_var("HOME") + "/.cache/cargo-target/obsidra")
 
+# The tests compare English words, also on a computer that speaks something else.
+export LC_ALL := "C.UTF-8"
+
 default:
     @just --list --unsorted
 
@@ -14,7 +17,7 @@ lint:
 
 # Tests: all of them, or `just test -p obsidra-core`
 test *args="--workspace":
-    cargo test --locked {{args}}
+    cargo test --locked --no-fail-fast {{args}}
 
 # What is installed, and the texts for the translators
 check:

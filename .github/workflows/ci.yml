@@ -17,6 +17,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # The version of the flake: a newer clippy finds new faults in old code. Change both together.
+  RUST: 1.100.1
 
 jobs:
   # Ubuntu 24.04 has the oldest GTK and libadwaita that Obsidra supports.
@@ -37,10 +39,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev \
             ffmpeg imagemagick libarchive-tools 7zip squashfs-tools bubblewrap acl poppler-utils libjpeg-turbo-progs lz4
+      - name: Let the tests play root in a namespace of their own
+        if: matrix.step == 'test'
+        run: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
       - uses: taiki-e/install-action@2e53f2042a857e0917426871cbe3f2a9280eba17 # v2
         with:
           tool: just,cargo-deny
-      - run: rustup toolchain install stable --profile minimal -c clippy && rustup default stable
+      - run: rustup toolchain install "$RUST" --profile minimal -c clippy && rustup default "$RUST"
       - run: just ${{ matrix.step }}
         if: matrix.step != 'check'
       - run: just check audit
