@@ -1,9 +1,10 @@
-## What changes for people who use Obsidra
+<!-- Title: type: short description -->
 
-<!-- One or two sentences, and a picture when it can be seen. -->
+- **What**:
+- **Why**:
+- **Test**:
 
-## Checked
+<!-- A picture when it can be seen. Texts changed: scripts/texts.py. Cargo.lock changed: scripts/licenses.py. -->
 
-- [ ] `cargo clippy --locked --all-targets` and `cargo test --locked`
-- [ ] `scripts/texts.py`, if a shown text changed
-- [ ] `scripts/licenses.py`, if `Cargo.lock` changed
+<!-- Links, one per line: Closes / Fixes / Depends on / Blocks / Part of / Refs #N -->
+Closes #

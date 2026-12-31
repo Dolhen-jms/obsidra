@@ -1,0 +1,51 @@
+name: Bug
+description: Something does not work
+title: "fix: "
+labels: [fix]
+body:
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed
+      description: What happens, what was expected. A screenshot helps.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Reproduce
+      value: "1. "
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Obsidra
+      description: The output of `obsidra --version`
+    validations:
+      required: true
+  - type: dropdown
+    id: package
+    attributes:
+      label: Installed from
+      options: [AppImage, .deb, .rpm, Arch package, tar.gz, Nix flake, Built from source]
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Distro and desktop
+      placeholder: NixOS 26.11, Hyprland, Wayland
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output in the terminal
+      description: Start `obsidra` in a terminal and make it happen again. Remove private names and paths first.
+      render: text
+  - type: textarea
+    id: links
+    attributes:
+      label: Links
+      description: "One per line: Part of #N (epic), Depends on #N, Blocks #N, Refs #N."

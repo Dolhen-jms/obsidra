@@ -1,0 +1,25 @@
+name: Feature
+description: New feature
+title: "feat: "
+labels: [feat]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What
+      description: Full context for the agent - expected behaviour, files involved, decisions, pitfalls.
+      value: "- "
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      value: "- [ ] "
+    validations:
+      required: true
+  - type: textarea
+    id: links
+    attributes:
+      label: Links
+      description: "One per line: Part of #N (epic), Depends on #N, Blocks #N, Refs #N."

@@ -2,10 +2,13 @@
 
 A fast, good-looking file manager for every Linux distro. Written in Rust with GTK 4.
 
+> This is a fork of [maremon7415/obsidra](https://github.com/maremon7415/obsidra), which wrote all of the app. It adds packages built in public by CI,
+> a flake for NixOS and a stricter administrator mode, and follows the original's releases. It has published no release yet: the packages below are the original's.
+
 [![Release](https://img.shields.io/github/v/release/maremon7415/obsidra?color=2f9e85)](https://github.com/maremon7415/obsidra/releases/latest)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-2f9e85)](LICENSE)
 
-[Install](#install) · [User guide](docs/guide.md) · [Changelog](CHANGELOG.md) · [Report a problem](https://github.com/maremon7415/obsidra/issues/new/choose)
+[Install](#install) · [User guide](docs/guide.md) · [Changelog](CHANGELOG.md) · [Report a problem](https://github.com/Dolhen-jms/obsidra/issues/new/choose)
 
 ![Obsidra showing a folder as a grid](docs/grid-dark.png)
 
@@ -93,7 +96,7 @@ No account, no telemetry, no advertising. Obsidra goes online only for what you 
 ## Help and contributing
 
 - [User guide](docs/guide.md): every shortcut, search filters, sharing, and what to do when something does not work
-- [Report a problem or suggest a feature](https://github.com/maremon7415/obsidra/issues/new/choose)
+- [Report a problem or suggest a feature](https://github.com/Dolhen-jms/obsidra/issues/new/choose)
 - [CONTRIBUTING.md](CONTRIBUTING.md): how the code is laid out, its rules, and how to translate Obsidra
 - [Notes for developers](docs/development.md): why some things are as they are, how to measure, and known limits
 

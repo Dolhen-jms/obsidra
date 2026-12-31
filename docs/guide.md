@@ -90,7 +90,7 @@ Removing Obsidra leaves these folders alone.
 - **A feature is greyed out or missing:** it may need one of the [optional helpers](../README.md#optional-helpers).
 - **The AppImage does not start:** make it executable with `chmod +x`. If it says that FUSE is missing, start it with `APPIMAGE_EXTRACT_AND_RUN=1` in front.
 - **To try it with fresh settings:** `OBSIDRA_CONFIG_DIR=$(mktemp -d) obsidra`, after quitting the one that is open.
-- **Anything else:** start `obsidra` in a terminal, make it happen again, and [report it](https://github.com/maremon7415/obsidra/issues/new/choose) with what the terminal says.
+- **Anything else:** start `obsidra` in a terminal, make it happen again, and [report it](https://github.com/Dolhen-jms/obsidra/issues/new/choose) with what the terminal says.
 
 ## Keyboard shortcuts
 

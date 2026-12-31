@@ -1,0 +1,6 @@
+# type: imperative description (<= 72 chars, English)
+# types: feat fix docs refactor test chore build ci
+#
+# Optional body, 1 to 3 lines: the why.
+# Links: Refs #N / Closes #N / Fixes #N / Part of #N
+# No Co-Authored-By or any attribution line.

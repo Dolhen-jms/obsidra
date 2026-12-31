@@ -1,0 +1,22 @@
+name: Spike
+description: Time-boxed technical exploration
+title: "spike: "
+labels: [spike]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What we must know at the end.
+    validations:
+      required: true
+  - type: textarea
+    id: deliverable
+    attributes:
+      label: Deliverable
+      value: "- Note in docs/"
+  - type: textarea
+    id: links
+    attributes:
+      label: Links
+      description: "One per line: Part of #N (epic), Depends on #N, Blocks #N, Refs #N."
