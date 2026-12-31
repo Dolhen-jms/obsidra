@@ -5,31 +5,26 @@
 let
   # What the app does, without its windows: starts the helper on a pair of sockets and types the password for it.
   visit = pkgs.writers.writePython3Bin "visit" { libraries = [ pkgs.python3Packages.pexpect ]; doCheck = false; } ''
-    import json, os, pathlib, pexpect, pexpect.fdpexpect, pty, socket, sys
+    import json, os, pathlib, pexpect, socket, subprocess, time
 
     policy = pathlib.Path("/run/current-system/sw/share/polkit-1/actions/io.github.maremon7415.Obsidra.policy").read_text()
     helper = policy.split("exec.path\">")[1].split("<")[0]
+    # In the place of the desktop's password dialog.
+    agent = pexpect.spawn("pkttyagent", ["--process", str(os.getpid())], encoding="utf-8", timeout=30)
+    time.sleep(2)
 
     def start(password):
         ours, theirs = socket.socketpair()
-        # pkexec asks on the terminal of the process, and this makes one.
-        pid, terminal = pty.fork()
-        if pid == 0:
-            print("terminal:", os.ttyname(2), "session:", os.environ.get("XDG_SESSION_ID"), file=sys.stderr)
-            os.dup2(theirs.fileno(), 0)
-            os.dup2(theirs.fileno(), 1)
-            os.execv("/run/wrappers/bin/pkexec", ["pkexec", helper])
-        child = pexpect.fdpexpect.fdspawn(terminal, encoding="utf-8", timeout=30)
+        subprocess.Popen(["/run/wrappers/bin/pkexec", "--disable-internal-agent", helper], stdin=theirs, stdout=theirs)
         theirs.close()
         lines = ours.makefile("rw")
         say(lines, {"obsidra": 2})
-        found = child.expect(["Password: ", pexpect.EOF])
-        assert found == 0, f"no question, but: {child.before} {os.waitpid(pid, 0)}"
+        agent.expect("Password: ")
         if password is None:
-            return child, lines
-        child.sendline(password)
+            return lines
+        agent.sendline(password)
         assert json.loads(lines.readline())["event"] == "Ready"
-        return child, lines
+        return lines
 
     def say(lines, what):
         lines.write(json.dumps(what) + "\n")
@@ -43,7 +38,7 @@ let
             if isinstance(event, dict) and ("Done" in event or "Refused" in event):
                 return event
 
-    _, lines = start("secret")
+    lines = start("secret")
     made = do(lines, 1, {"Do": {"NewFile": {"path": "/etc/made-by-obsidra", "contents": list(b"hello")}}})
     assert not made["Done"]["failed"], made
     # A second job needs no second password.
@@ -54,7 +49,7 @@ let
     assert "configuration" in json.dumps(refused), refused
     # Links in /etc lead there, and reading through them works.
     assert "Done" in do(lines, 4, {"List": "/etc/static"})
-    # With the first one still there, another program has to ask again.
+    # With the first one still there, a second one has to ask again.
     start(None)
     print("ALL GOOD", flush=True)
   '';
@@ -79,11 +74,11 @@ in pkgs.testers.runNixOSTest {
     assert "Not authorized" in said, said
     machine.sleep(2)
     machine.send_chars("visit > /tmp/said 2>&1; touch /tmp/over\n")
-    machine.wait_for_file("/tmp/over", timeout=120)
+    machine.wait_until_succeeds("test -e /tmp/over")
     print(machine.succeed("cat /tmp/said"))
     machine.succeed("grep 'ALL GOOD' /tmp/said")
     assert machine.succeed("stat -c '%U %a' /etc/made-by-obsidra").strip() == "root 644"
     # All of them ended with the program that started them.
-    machine.wait_until_fails("pgrep obsidra-admin", timeout=10)
+    machine.wait_until_fails("pgrep -x obsidra-admin")
   '';
 }
