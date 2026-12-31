@@ -1,33 +1,56 @@
-name: CI
+name: ci
+
+# The repository is public, so a pull request may hold anybody's code: its jobs run on GitHub's machines only.
+# The self-hosted runner is a personal computer. It serves pushes, which only the owner can make. Never give it a
+# job that runs for `pull_request`.
 on:
-  push:
-    branches: [main]
-    tags: ['v*']
   pull_request:
+  push:
+    branches: [main, chore/dev-setup]
 
 permissions:
   contents: read
 
-jobs:
-  test:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libadwaita-1-dev
-      - run: rustup toolchain install stable --profile minimal -c clippy && rustup default stable
-      - run: cargo clippy --locked --all-targets
-      - run: cargo test --locked
-      - run: packaging/check.sh
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-  packages:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: test
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Ubuntu 24.04 has the oldest GTK and libadwaita that Obsidra supports.
+  ubuntu:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        step: [lint, test, check]
     steps:
       - uses: actions/checkout@v4
-      - run: packaging/build.sh
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
-        env:
-          GH_TOKEN: ${{ github.token }}
+        with:
+          persist-credentials: false
+      - name: Libraries, and the programs that the tests start
+        if: matrix.step != 'check'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev \
+            ffmpeg imagemagick libarchive-tools 7zip squashfs-tools bubblewrap acl poppler-utils libjpeg-turbo-progs lz4
+      - uses: taiki-e/install-action@2e53f2042a857e0917426871cbe3f2a9280eba17 # v2
+        with:
+          tool: just,cargo-deny
+      - run: rustup toolchain install stable --profile minimal -c clippy && rustup default stable
+      - run: just ${{ matrix.step }}
+        if: matrix.step != 'check'
+      - run: just check audit
+        if: matrix.step == 'check'
+
+  nixos:
+    if: github.event_name == 'push'
+    runs-on: [self-hosted, nixos]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: nix develop -c just ci
