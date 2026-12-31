@@ -16,6 +16,7 @@ msgid "The administrator helper stopped before it was done. Check the files befo
 msgstr ""
 
 #: crates/obsidra-admin/src/main.rs
+#: crates/obsidra/src/transfers/admin.rs
 msgid "The app and its administrator helper are of different versions. Close all windows of Obsidra and start it again. If that does not help, install it again."
 msgstr ""
 
@@ -9358,6 +9359,10 @@ msgid "Nothing on this desktop can ask for the administrator's password. Start a
 msgstr ""
 
 #: crates/obsidra/src/transfers/admin.rs
+msgid "Others than the administrator can change {place}, so the helper program {helper} is not started. Only root may own it and write there."
+msgstr ""
+
+#: crates/obsidra/src/transfers/admin.rs
 msgid "Save as administrator"
 msgstr ""
 
@@ -9390,10 +9395,6 @@ msgid "The helper program obsidra-admin is not installed. It comes with the pack
 msgstr ""
 
 #: crates/obsidra/src/transfers/admin.rs
-msgid "The helper program {helper} could be changed by others than the administrator, so it is not started. Install Obsidra again."
-msgstr ""
-
-#: crates/obsidra/src/transfers/admin.rs
 msgid "The program “pkexec” is not installed. It asks for the administrator's password. Install the package “polkit” (on Debian and Ubuntu “pkexec”)."
 msgstr ""
 
@@ -9407,6 +9408,10 @@ msgstr ""
 
 #: crates/obsidra/src/transfers/admin.rs
 msgid "This is a private copy. You are asked before it replaces the original."
+msgstr ""
+
+#: crates/obsidra/src/transfers/admin.rs
+msgid "This is too much for one step as administrator. Do it in smaller parts, or save it in a folder of your own and copy it from there."
 msgstr ""
 
 #: crates/obsidra/src/transfers/admin.rs

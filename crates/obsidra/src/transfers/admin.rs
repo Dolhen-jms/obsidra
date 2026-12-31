@@ -6,7 +6,7 @@ use crate::pane::Pane;
 use crate::window::Window;
 use adw::prelude::*;
 use gtk::{gio, glib};
-use obsidra_core::admin::{Event, Hello, Job, PROTOCOL, Reply, Say, Stamp, What};
+use obsidra_core::admin::{Event, Hello, Job, LONGEST, PROTOCOL, Reply, Say, Stamp, What};
 use obsidra_core::ops::{Control, Failure, Report};
 use obsidra_core::{Cancel, Entry};
 use std::cell::{Cell, RefCell};
@@ -17,7 +17,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::{Relaxed, SeqCst}};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -43,16 +43,19 @@ fn is_kept(dir: (u32, u32), inside: (u32, u32)) -> bool {
     dir.0 == 0 && inside.0 == 0 && (dir.1 & 0o022 == 0 || dir.1 & 0o1002 == 0o1000)
 }
 
-/// Whether nobody but root can change this program, or put another one in its place.
-fn is_roots(program: &Path) -> bool {
+/// The folder or file through which somebody else than root could change this program, or put another one in its place.
+fn weak_spot(program: &Path) -> Option<PathBuf> {
     let of = |path: &Path| std::fs::symlink_metadata(path).ok().map(|m| (m.uid(), m.mode()));
-    let Ok(real) = program.canonicalize() else { return false };
+    let Ok(real) = program.canonicalize() else { return Some(program.into()) };
+    if !of(&real).is_some_and(|(uid, mode)| uid == 0 && mode & 0o022 == 0) {
+        return Some(real);
+    }
     // Both ways to it: the one with links and the one without.
-    of(&real).is_some_and(|(uid, mode)| uid == 0 && mode & 0o022 == 0)
-        && [program, &real].into_iter().all(|path| path.ancestors().zip(path.ancestors().skip(1)).all(|(inside, dir)| match (dir.metadata(), of(inside)) {
-            (Ok(dir), Some(inside)) => is_kept((dir.uid(), dir.mode()), inside),
-            _ => false,
-        }))
+    let kept = |inside: &Path, dir: &Path| match (dir.metadata(), of(inside)) {
+        (Ok(dir), Some(inside)) => is_kept((dir.uid(), dir.mode()), inside),
+        _ => false,
+    };
+    [program, &real].into_iter().flat_map(|path| path.ancestors().zip(path.ancestors().skip(1))).find(|(inside, dir)| !kept(inside, dir)).map(|(_, dir)| dir.into())
 }
 
 /// The command that starts the helper, or a sentence about what is missing.
@@ -68,8 +71,8 @@ fn command() -> Result<Command, String> {
         t!("The program “pkexec” is not installed. It asks for the administrator's password. Install the package “polkit” (on Debian and Ubuntu “pkexec”).")
     }))?;
     let helper = helper().ok_or(t!("The helper program obsidra-admin is not installed. It comes with the packages of Obsidra; install one of those to work as administrator."))?;
-    if !is_roots(&helper) {
-        return Err(t!("The helper program {helper} could be changed by others than the administrator, so it is not started. Install Obsidra again.", helper = helper.display()));
+    if let Some(place) = weak_spot(&helper) {
+        return Err(t!("Others than the administrator can change {place}, so the helper program {helper} is not started. Only root may own it and write there.", place = place.display(), helper = helper.display()));
     }
     // It has to name this helper: a policy of another version would let the system ask for something vague.
     let name = format!("{}.policy", crate::APP_ID);
@@ -114,6 +117,8 @@ struct Session {
     say: Mutex<UnixStream>,
     line: Arc<Line>,
     next: AtomicU64,
+    /// Until it ended.
+    child: Arc<Mutex<Option<Child>>>,
 }
 
 impl Drop for Session {
@@ -164,6 +169,9 @@ impl Session {
         drop(command);
         let line = Arc::new(Line { stage: Mutex::new(Stage::Asking), turn: Condvar::new(), jobs: Mutex::default() });
         let (heard, from) = (line.clone(), ours.try_clone().map_err(failed)?);
+        let stderr = child.stderr.take().expect("piped");
+        let child = Arc::new(Mutex::new(Some(child)));
+        let ended = child.clone();
         std::thread::spawn(move || {
             let mut refused = None;
             for text in BufReader::new(from).lines() {
@@ -181,14 +189,15 @@ impl Session {
                 }
             }
             let mut complaint = String::new();
-            let _ = child.stderr.take().expect("piped").take(4096).read_to_string(&mut complaint);
-            let code = child.wait().ok().and_then(|s| s.code());
+            let _ = stderr.take(4096).read_to_string(&mut complaint);
+            let child = ended.lock().unwrap().take();
+            let code = child.and_then(|mut c| c.wait().ok()).and_then(|s| s.code());
             // First the stage and then the jobs: `run` looks in the other order.
             *heard.stage.lock().unwrap() = Stage::Over(refused.unwrap_or_else(|| why_not(code, &complaint)));
             heard.turn.notify_all();
             heard.jobs.lock().unwrap().clear();
         });
-        let session = Session { say: Mutex::new(ours), line, next: AtomicU64::new(1) };
+        let session = Session { say: Mutex::new(ours), line, next: AtomicU64::new(1), child };
         session.send(&Hello { obsidra: PROTOCOL });
         Ok(session)
     }
@@ -211,7 +220,13 @@ impl Session {
             match &*stage {
                 Stage::Ready => return Ok(()),
                 Stage::Over(why) => return Err(why.clone()),
-                Stage::Asking if control.canceller().is_cancelled() => return Err(Trouble::Dismissed),
+                Stage::Asking if control.canceller().is_cancelled() => {
+                    // Closes the password dialog. Once pkexec became the helper this fails, and that ends with its line.
+                    if let Some(child) = self.child.lock().unwrap().as_mut() {
+                        let _ = child.kill();
+                    }
+                    return Err(Trouble::Dismissed);
+                }
                 Stage::Asking => stage = self.line.turn.wait_timeout(stage, LOOK).unwrap().0,
             }
         }
@@ -229,7 +244,12 @@ impl Session {
 
     fn follow(&self, id: u64, job: &Job, control: &Control, ask: &Ask, hear: &mut dyn FnMut(Event), events: &Receiver<Event>) -> Option<Result<Report, Trouble>> {
         let say = |what| self.send(&Say { job: id, what });
-        say(What::Do(Box::new(job.clone())));
+        let first = Say { job: id, what: What::Do(Box::new(job.clone())) };
+        // The helper would stop everything over a line that has no end.
+        if serde_json::to_vec(&first).expect("plain data").len() >= LONGEST {
+            return Some(Err(Trouble::Failed(t!("This is too much for one step as administrator. Do it in smaller parts, or save it in a folder of your own and copy it from there.").into())));
+        }
+        self.send(&first);
         let (mut begun, mut paused, mut cancelled) = (false, false, None::<Instant>);
         loop {
             match events.recv_timeout(LOOK) {
@@ -264,6 +284,8 @@ fn why_not(code: Option<i32>, complaint: &str) -> Trouble {
         Some(126) => Trouble::Dismissed,
         Some(127) if complaint.contains("agent") => Trouble::Failed(t!("Nothing on this desktop can ask for the administrator's password. Start a polkit agent, for example polkit-kde-agent or polkit-gnome.").into()),
         Some(127) => Trouble::Failed(t!("You were not allowed to work as administrator. The password was wrong too often, or your account is not an administrator.").into()),
+        // The one before this protocol answers in a way we do not read, and complains about nothing.
+        Some(2) if complaint.is_empty() => Trouble::Failed(t!("The app and its administrator helper are of different versions. Close all windows of Obsidra and start it again. If that does not help, install it again.").into()),
         _ => stopped(),
     }
 }
@@ -513,9 +535,9 @@ mod tests {
         assert!(!is_kept((0, 0o41775), someone) && !is_kept((0, 0o40755), someone));
         assert!(!is_kept((0, 0o40775), root) && !is_kept((0, 0o41777), root) && !is_kept(someone, root));
         // Links on the way are fine as long as they are root's.
-        assert!(!is_roots(Path::new("/proc/self/exe")));
+        assert!(weak_spot(Path::new("/proc/self/exe")).is_some());
         let mine = tempfile::NamedTempFile::new().unwrap();
-        assert!(!is_roots(mine.path()));
+        assert!(weak_spot(mine.path()).is_some());
     }
 
     #[test]

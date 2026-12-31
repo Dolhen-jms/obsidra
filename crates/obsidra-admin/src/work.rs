@@ -434,6 +434,8 @@ impl Work<'_> {
 
     /// Decides about one item, asks when something is in its place, and does it.
     fn put(&mut self, from: Place, mut to: Place, moving: bool) -> io::Result<()> {
+        // For everything inside merged folders too: /nix may be written to, /nix/store in it not.
+        not_the_systems(&to)?;
         if moving {
             may_go(&from)?;
         }
@@ -895,6 +897,26 @@ mod tests {
             assert!(may_go(&place(path)).is_err(), "{path}");
         }
         assert!(may_go(&place("/nix/var/x")).is_ok() && may_go(&place("/nix/storehouse")).is_ok());
+    }
+
+    /// Merging comes down to `put` for each thing inside, under the path it will have.
+    #[test]
+    fn merging_stays_out_of_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["from", "to"] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        std::fs::create_dir(dir.path().join("from/x")).unwrap();
+        let real = dir.path().canonicalize().unwrap();
+        // The folder is a scratch one, only the path says that it is the store.
+        let place = |name: &str, path: &str| Place { dir: open_dir(&real.join(name)).unwrap().0, name: "x".into(), path: path.into() };
+        let ctl = Control::default();
+        let ask = |_: &Conflict| -> Choice { unreachable!() };
+        let mut work = Work { ctl: &ctl, ask: &ask, answers: HashMap::new(), report: Report::default(), steps: vec![] };
+        assert!(work.put(place("from", "/from/x"), place("to", "/nix/store/x"), false).is_err());
+        assert!(!real.join("to/x").exists());
+        assert!(work.put(place("from", "/from/x"), place("to", "/elsewhere/x"), false).is_ok());
+        assert!(real.join("to/x").exists());
     }
 
     #[test]

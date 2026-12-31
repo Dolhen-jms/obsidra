@@ -50,7 +50,7 @@ mod walk;
 mod work;
 
 use obsidra_core::mark;
-use obsidra_core::admin::{Event, Hello, IDLE, Job, PROTOCOL, Reply, Say, What};
+use obsidra_core::admin::{Event, Hello, IDLE, Job, LONGEST, PROTOCOL, Reply, Say, What};
 use obsidra_core::ops::{Answer, Choice, Control, Progress};
 use std::collections::HashMap;
 use std::io::{BufRead, IsTerminal, Read, Write};
@@ -58,9 +58,6 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
-
-/// A job names files; one with a hundred thousand of them still fits.
-const LONGEST: u64 = 64 << 20;
 
 /// More than anybody starts by hand, and few enough for the limit on open files.
 const MOST: usize = 32;
@@ -134,7 +131,7 @@ fn tell(job: u64, event: Event) -> bool {
 
 fn read_line(input: &mut impl BufRead) -> Option<Vec<u8>> {
     let mut line = vec![];
-    let n = input.take(LONGEST).read_until(b'\n', &mut line).ok()?;
+    let n = input.take(LONGEST as u64).read_until(b'\n', &mut line).ok()?;
     (n > 0 && line.ends_with(b"\n")).then_some(line)
 }
 

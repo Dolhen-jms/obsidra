@@ -20,6 +20,9 @@ pub const PROTOCOL: u32 = 2;
 /// How long the helper stays without a job. The time a computer sleeps counts.
 pub const IDLE: Duration = Duration::from_secs(5 * 60);
 
+/// The longest line the helper reads. A job names files; one with a hundred thousand of them still fits.
+pub const LONGEST: usize = 64 << 20;
+
 /// The first line of the app.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

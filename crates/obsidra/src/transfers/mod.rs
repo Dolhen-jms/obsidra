@@ -188,6 +188,8 @@ fn go(window: &Window, requests: Vec<Request>, admin: bool) {
                 control.verify(prefs.verify_copies);
             }
             let mut all = Report::default();
+            // One password for all of them, also outside of an administrator view.
+            let _view = admin.then(admin::View::new);
             for request in &requests {
                 if !all.cancelled {
                     all.absorb(if admin { admin::report(&wire::Job::Do(request.clone()), control, ask) } else { queue::run(id, request, control, ask, prefs.queue_transfers) });
