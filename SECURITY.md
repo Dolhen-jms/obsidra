@@ -2,7 +2,7 @@
 
 ## Reporting a problem
 
-Please report it in private through [GitHub's form](https://github.com/maremon7415/obsidra/security/advisories/new), not as a public issue. Say which version you use, what somebody could do with the problem, and how to see it.
+Please report it in private through [GitHub's form](https://github.com/Dolhen-jms/obsidra/security/advisories/new), not as a public issue. Say which version you use, what somebody could do with the problem, and how to see it.
 
 Fixes are made for the newest release only.
 

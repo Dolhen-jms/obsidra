@@ -1,0 +1,29 @@
+name: Bug
+description: Something does not work
+title: "fix: "
+labels: [fix]
+body:
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed
+      description: What happens, what was expected.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Reproduce
+      value: "1. "
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: App version, machine, NixOS generation.
+  - type: textarea
+    id: links
+    attributes:
+      label: Links
+      description: "One per line: Part of #N (epic), Depends on #N, Blocks #N, Refs #N."

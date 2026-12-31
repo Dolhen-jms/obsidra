@@ -4,3 +4,10 @@
 /packaging/pkg
 /packaging/src
 /packaging/*.pkg.tar.*
+.direnv/
+result
+result-*
+.env
+.suivi/
+.claude/settings.local.json
+.claude/worktrees/

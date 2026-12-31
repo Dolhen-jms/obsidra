@@ -194,6 +194,12 @@ pub(super) fn unpack_to(file: &Path, members: Option<&[&Path]>, root: &Path, met
     let said = watch(c.arg("--").arg(std::path::absolute(file)?).spawn()?, meter, root, total)?;
     // "ERROR: Dangerous link path was ignored : name : target"
     let mut left_out: Vec<String> = said.lines().filter(|l| l.contains("Dangerous link")).filter_map(|l| l.split(" : ").nth(1)).map(Into::into).collect();
+    // Since version 25 it leaves an empty file in the place of such a link.
+    for path in left_out.iter().filter_map(|name| Some(root.join(clean(name.as_bytes())?))) {
+        if path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == 0) {
+            std::fs::remove_file(path)?;
+        }
+    }
     let (mut links, mut todo) = (vec![], vec![root.to_path_buf()]);
     while let Some(dir) = todo.pop() {
         for entry in std::fs::read_dir(&dir)? {

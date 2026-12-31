@@ -1,0 +1,7 @@
+version: 2
+updates:
+  # Crates come with upstream's releases. Security updates still arrive, through the repository's settings.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

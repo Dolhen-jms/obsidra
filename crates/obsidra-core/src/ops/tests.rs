@@ -498,8 +498,9 @@ fn delete_stays_out_of_links_and_home() {
     good(go(Request::Delete(vec![t.path().join("gone")]), &never));
     assert_eq!(tree(t.path()), "\"keep\"/\n\"keep/file\"=keep");
     // A folder with a drive mounted inside: /dev/shm is one on /dev.
-    let guarded = |p: &str| guard(Path::new(p)).is_err();
-    assert!(guarded("/") && guarded("/home") && guarded(&std::env::var("HOME").unwrap()));
+    let guarded = |p: &Path| guard(p).is_err();
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    assert!(guarded(Path::new("/")) && guarded(home.parent().unwrap()) && guarded(&home));
     let ctl = Control::default();
     let seen = copy::scan(Path::new("/dev"), &Cx::new(&ctl), true).unwrap();
     assert!(seen.failed.iter().any(|(rel, _)| rel == Path::new("shm")));

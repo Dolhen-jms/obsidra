@@ -1,0 +1,80 @@
+# __APP__ : `just` pour lister les commandes. Sans fenêtre Tauri : retirer les lignes ui-*, npm et app/.
+
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+default:
+    @just --list --unsorted
+
+# Formate le code
+fmt:
+    cargo fmt --all
+
+# Vérifie le formatage sans modifier
+fmt-check:
+    cargo fmt --all -- --check
+
+# Lint, avertissements = erreurs
+lint: ui-build
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    npm --prefix app/ui run check
+
+# Tests
+test: ui-build
+    cargo test --workspace --locked
+    npm --prefix app/ui test
+
+# Build debug
+build: ui-build
+    cargo build --workspace --locked
+
+# Audit sécurité : vulnérabilités (RustSec), licences, sources
+audit:
+    cargo deny --locked check
+
+# Tout ce que la CI vérifie : avant chaque commit
+ci: fmt-check lint test build audit
+
+# Dépendances de l'UI
+ui-install:
+    [ -d app/ui/node_modules ] || npm --prefix app/ui ci
+
+# Construit l'UI, embarquée dans le binaire
+ui-build: ui-install
+    npm --prefix app/ui run build
+
+# Lance la CLI
+run *args:
+    cargo run -q -p __APP__-cli -- {{args}}
+
+# Shell de dev Nix
+dev:
+    nix develop
+
+# Prépare une release : branche, bump, changelog, PR vers main (just release 0.1.0)
+release version:
+    git switch main && git pull --ff-only
+    just ci
+    git switch -c chore/release-v{{version}}
+    sed -i 's/^version = ".*"/version = "{{version}}"/' Cargo.toml
+    sed -i 's/^  "version": ".*"/  "version": "{{version}}"/' app/tauri.conf.json
+    npm --prefix app/ui version {{version}} --no-git-tag-version --allow-same-version
+    cargo update --workspace -q
+    git cliff --tag v{{version}} -o CHANGELOG.md
+    git add Cargo.toml Cargo.lock CHANGELOG.md app/tauri.conf.json app/ui/package.json app/ui/package-lock.json
+    git commit -m "chore: release v{{version}}"
+    git push -u origin chore/release-v{{version}}
+    gh pr create --base main -t "chore: release v{{version}}" -l chore -b "Release v{{version}}"
+
+# Après fusion de la PR de release : tag annoté sur main (just tag 0.1.0)
+tag version:
+    git switch main && git pull --ff-only
+    grep -q '^version = "{{version}}"' Cargo.toml
+    git tag -a v{{version}} -m v{{version}}
+    git push origin v{{version}}
+
+# Synchronise labels et milestones GitHub
+gh-setup:
+    .claude/skills/git-github/github-setup.sh
+
+clean:
+    cargo clean
