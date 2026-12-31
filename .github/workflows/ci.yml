@@ -6,7 +6,7 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main, chore/dev-setup]
+    branches: [main]
 
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev \
-            ffmpeg imagemagick libarchive-tools 7zip squashfs-tools bubblewrap acl poppler-utils libjpeg-turbo-progs lz4
+            ffmpeg imagemagick libmagickcore-6.q16-7-extra libarchive-tools 7zip squashfs-tools bubblewrap acl poppler-utils libjpeg-turbo-progs lz4
       - name: Let the tests play root in a namespace of their own
         if: matrix.step == 'test'
         run: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
