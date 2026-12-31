@@ -25,6 +25,12 @@ for option in $(sed -n 's/^    flag("\([a-z-]*\)".*/\1/p' crates/obsidra/src/mai
     sed 's/\\//g' data/man/obsidra.1 | grep -q -- "--$option" || wrong "--$option is missing in the man page"
 done
 
+# One version everywhere.
+version=$(packaging/version.sh)
+grep -qx "pkgver=$version" packaging/PKGBUILD || wrong "PKGBUILD has another version than Cargo.toml ($version)"
+sed -n 's/.*<release version="\([^"]*\)".*/\1/p' data/*.metainfo.xml | head -1 | grep -qx "$version" || wrong "the newest release in the metainfo is not $version"
+grep -q "^## $version (" CHANGELOG.md || wrong "the changelog says nothing about $version"
+
 # LISTING PACKAGE: both as "mode path". A man page may be packed.
 compare() {
     sed 's/\.1\.gz$/.1/' "$1" | sort -k2 | diff "$work/want" - > "$work/diff" || { wrong "$2 is not what install.sh installs (<) but:"; cat "$work/diff" >&2; }

@@ -1,5 +1,21 @@
 # Changelog
 
+Four numbers are releases of [this fork](https://github.com/Dolhen-jms/obsidra): 0.3.1.2 is its second one on top of 0.3.1 of the [original](https://github.com/maremon7415/obsidra).
+
+## 0.3.1.1 (unreleased)
+
+The first release of the fork.
+
+### New
+
+- **NixOS:** a flake with the package and a module, `programs.obsidra.enable`.
+- Every file of a release is built and tried out in the open by GitHub, with a proof of where it comes from.
+
+### Fixed
+
+- The sandbox around the programs that read foreign files works on NixOS.
+- With 7-Zip 25 and newer, unpacking an archive left an empty file where a link that points outside was refused.
+
 ## 0.3.1 (2026-12-31)
 
 ### New

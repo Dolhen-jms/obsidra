@@ -1,0 +1,171 @@
+name: release
+
+# A tag v0.3.1.2 builds every package, tries each on its own system and publishes them. v0.3.1.2-rc.1 does the same
+# as a pre-release. A pull request that touches the packaging builds and tries them too, and publishes nothing.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - packaging/**
+      - data/**
+      - nix/**
+      - flake.*
+      - Cargo.lock
+      - .github/workflows/release.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: packaging/check.sh
+      - name: The tag fits the version and lies on main
+        if: github.event_name == 'push'
+        run: |
+          tag=${GITHUB_REF_NAME#v}
+          version=$(packaging/version.sh)
+          [[ $tag =~ ^${version//./\\.}(-rc\.[0-9]+)?$ ]] || { echo "::error::tag $GITHUB_REF_NAME, but the version is $version"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::the tag is not on main"; exit 1; }
+          [[ $tag == *-rc.* ]] || ! grep -q "^## $version (unreleased)" CHANGELOG.md || { echo "::error::the changelog calls $version unreleased"; exit 1; }
+
+  # .deb, .rpm, .tar.gz and .AppImage
+  packages:
+    needs: verify
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: packaging/build.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: packages
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+
+  arch:
+    needs: verify
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    steps:
+      - run: pacman -Syu --noconfirm git rust gtk4 libadwaita librsvg
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build, not as root
+        run: |
+          useradd -m builder
+          chown -R builder .
+          su builder -c 'cd packaging && makepkg --noconfirm --nodeps'
+          mkdir -p dist && mv packaging/*.pkg.tar.zst dist/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: arch
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+
+  # The owner's computer, for tags only: see ci.yml, which also builds this for pull requests, elsewhere.
+  nix:
+    if: github.event_name == 'push'
+    needs: verify
+    runs-on: [self-hosted, nixos]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: nix build --no-link --print-build-logs
+
+  # Installs each package on its own system and uses the app there. The pictures are worth a look.
+  smoke:
+    needs: [packages, arch]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: 'ubuntu:24.04', kind: package }
+          - { image: 'debian:13', kind: package }
+          - { image: 'fedora:latest', kind: package }
+          - { image: 'opensuse/tumbleweed', kind: package }
+          - { image: 'archlinux:base', kind: package }
+          - { image: 'archlinux:base', kind: tar }
+          - { image: 'alpine:latest', kind: appimage }
+          - { image: 'ubuntu:22.04', kind: appimage }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Install and use
+        run: |
+          mv dist/*.pkg.tar.zst packaging/
+          mkdir -p target/smoke
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/target/smoke:/out" "$IMAGE" sh /src/packaging/smoke.sh "$KIND"
+        env:
+          IMAGE: ${{ matrix.image }}
+          KIND: ${{ matrix.kind }}
+      - run: echo "name=$(echo "$IMAGE-$KIND" | tr '/:' '--')" >> "$GITHUB_OUTPUT"
+        id: pictures
+        if: always()
+        env:
+          IMAGE: ${{ matrix.image }}
+          KIND: ${{ matrix.kind }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: pictures-${{ steps.pictures.outputs.name }}
+          path: target/smoke
+          retention-days: 14
+
+  # The only job that may write, and it builds nothing.
+  publish:
+    if: github.event_name == 'push'
+    needs: [packages, arch, nix, smoke]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: packages
+          path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: arch
+          path: dist
+      - name: Compare the packages with each other, sum them up
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends rpm squashfs-tools
+          packaging/check.sh
+          cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: dist/*
+      - name: Publish
+        run: |
+          packaging/version.sh --notes > /tmp/notes.md
+          [[ $GITHUB_REF_NAME == *-rc.* ]] && kind=--prerelease || kind=--latest
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Obsidra ${GITHUB_REF_NAME#v}" --notes-file /tmp/notes.md "$kind" dist/*
+        env:
+          GH_TOKEN: ${{ github.token }}

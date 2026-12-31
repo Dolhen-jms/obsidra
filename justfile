@@ -42,6 +42,38 @@ try folder="":
     OBSIDRA_NEW_INSTANCE=1 OBSIDRA_CONFIG_DIR=$at/config OBSIDRA_TRASH_DIR=$at/trash OBSIDRA_INDEX_HOME=$at/home \
         cargo run -q --locked -p obsidra -- "${folder:-$at/home}"
 
+# Writes a new version into every file that has one, on a branch of its own: `just release 0.3.1.2`
+release version:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    v={{quote(version)}}
+    [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "a version looks like 0.3.1.2" >&2; exit 1; }
+    [[ $(git branch --show-current) != main ]] || git switch -c "chore/release-v$v"
+    today=$(date +%F)
+    # Cargo takes three numbers only: the fourth stands behind a plus there.
+    cargo=$v; [[ $v != *.*.*.* ]] || cargo=${v%.*}+${v##*.}
+    grep -q "^## $v (" CHANGELOG.md || { echo "CHANGELOG.md has no section '## $v (unreleased)' yet" >&2; exit 1; }
+    sed -i "s/^## ${v//./\\.} (unreleased)/## $v ($today)/" CHANGELOG.md
+    sed -i "0,/^version = \".*\"/s//version = \"$cargo\"/" Cargo.toml
+    cargo update --workspace --offline
+    sed -i "s/^pkgver=.*/pkgver=$v/; s/^pkgrel=.*/pkgrel=1/" packaging/PKGBUILD
+    grep -q "<release version=\"$v\"" data/*.metainfo.xml ||
+        sed -i "0,/^    <release /s//    <release version=\"$v\" date=\"$today\"\/>\n    <release /" data/*.metainfo.xml
+    just check
+    git diff --stat
+    echo "next: commit 'chore: release v$v', pull request to main, and once it is merged: just tag $v"
+
+# Tags main, which publishes the release: `just tag 0.3.1.2`, or `just tag 0.3.1.2-rc.1` to try it out
+tag version:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    v={{quote(version)}}
+    git fetch -q origin main
+    has=$(git show origin/main:Cargo.toml | sed -n 's/^version = "\(.*\)"/\1/p' | head -1 | tr + .)
+    [[ ${v%-rc.*} == "$has" ]] || { echo "main has the version $has, not $v" >&2; exit 1; }
+    git tag -a "v$v" -m "Obsidra $v" origin/main
+    git push origin "v$v"
+
 # Labels and milestones on GitHub
 gh-setup:
     .claude/skills/git-github/github-setup.sh
