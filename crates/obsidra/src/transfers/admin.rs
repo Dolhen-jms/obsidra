@@ -62,12 +62,11 @@ fn command() -> Result<Command, String> {
     if let Some(helper) = std::env::var_os("OBSIDRA_ADMIN_HELPER") {
         return Ok(Command::new(helper));
     }
-    let in_store = LIBEXEC.is_some();
-    let pkexec = PKEXEC.iter().find(|p| Path::new(p).is_file()).ok_or(if in_store {
-        t!("Working as administrator needs polkit. Switch it on in the configuration of your system: security.polkit.enable = true")
-    } else {
+    // Such a system is made from its configuration, and installing a package by hand would not help.
+    let configure = LIBEXEC.map(|_| t!("The system does not know what Obsidra may ask for. Only its configuration can tell it: add the module of Obsidra and programs.obsidra.enable = true, then build the system again."));
+    let pkexec = PKEXEC.iter().find(|p| Path::new(p).is_file()).ok_or(configure.unwrap_or_else(|| {
         t!("The program “pkexec” is not installed. It asks for the administrator's password. Install the package “polkit” (on Debian and Ubuntu “pkexec”).")
-    })?;
+    }))?;
     let helper = helper().ok_or(t!("The helper program obsidra-admin is not installed. It comes with the packages of Obsidra; install one of those to work as administrator."))?;
     if !is_roots(&helper) {
         return Err(t!("The helper program {helper} could be changed by others than the administrator, so it is not started. Install Obsidra again.", helper = helper.display()));
@@ -76,11 +75,7 @@ fn command() -> Result<Command, String> {
     let name = format!("{}.policy", crate::APP_ID);
     let wanted = format!(">{}<", helper.display());
     if !POLICY.iter().any(|dir| std::fs::read_to_string(Path::new(dir).join(&name)).is_ok_and(|p| p.contains(&wanted))) {
-        return Err(if in_store {
-            t!("The system does not know what Obsidra may ask for. Only its configuration can tell it: add the module of Obsidra and programs.obsidra.enable = true, then build the system again.").into()
-        } else {
-            t!("The file {policy}/{app_id}.policy is missing, so the system does not know what Obsidra may ask for. Install Obsidra again.", policy = POLICY[0], app_id = crate::APP_ID)
-        });
+        return Err(configure.map_or_else(|| t!("The file {policy}/{app_id}.policy is missing, so the system does not know what Obsidra may ask for. Install Obsidra again.", policy = POLICY[0], app_id = crate::APP_ID), Into::into));
     }
     let mut command = Command::new(pkexec);
     command.arg("--disable-internal-agent").arg(helper);

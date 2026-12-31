@@ -5,20 +5,26 @@
 let
   # What the app does, without its windows: starts the helper on a pair of sockets and types the password for it.
   visit = pkgs.writers.writePython3Bin "visit" { libraries = [ pkgs.python3Packages.pexpect ]; doCheck = false; } ''
-    import json, pathlib, pexpect, socket, sys
+    import json, os, pathlib, pexpect, pexpect.fdpexpect, pty, socket, sys
 
     policy = pathlib.Path("/run/current-system/sw/share/polkit-1/actions/io.github.maremon7415.Obsidra.policy").read_text()
     helper = policy.split("exec.path\">")[1].split("<")[0]
 
     def start(password):
         ours, theirs = socket.socketpair()
-        # pkexec asks on the terminal of the session, and that is the one pexpect makes.
-        wrap = f"exec /run/wrappers/bin/pkexec {helper} <&{theirs.fileno()} >&{theirs.fileno()}"
-        child = pexpect.spawn("/bin/sh", ["-c", wrap], pass_fds=[theirs.fileno()], encoding="utf-8", timeout=30)
+        # pkexec asks on the terminal of the process, and this makes one.
+        pid, terminal = pty.fork()
+        if pid == 0:
+            print("terminal:", os.ttyname(2), "session:", os.environ.get("XDG_SESSION_ID"), file=sys.stderr)
+            os.dup2(theirs.fileno(), 0)
+            os.dup2(theirs.fileno(), 1)
+            os.execv("/run/wrappers/bin/pkexec", ["pkexec", helper])
+        child = pexpect.fdpexpect.fdspawn(terminal, encoding="utf-8", timeout=30)
         theirs.close()
         lines = ours.makefile("rw")
         say(lines, {"obsidra": 2})
-        child.expect("Password: ")
+        found = child.expect(["Password: ", pexpect.EOF])
+        assert found == 0, f"no question, but: {child.before} {os.waitpid(pid, 0)}"
         if password is None:
             return child, lines
         child.sendline(password)
@@ -67,7 +73,10 @@ in pkgs.testers.runNixOSTest {
     machine.wait_until_succeeds("loginctl list-sessions | grep alice")
     machine.succeed("obsidra --version")
     # From outside of a session there is no way in, whoever asks.
-    machine.fail("su alice -c '/run/wrappers/bin/pkexec $(ls -d /nix/store/*obsidra*/lib/obsidra/obsidra-admin | head -1) < /dev/null'")
+    helper = machine.succeed("sed -n 's/.*exec.path\">\\(.*\\)<.*/\\1/p' /run/current-system/sw/share/polkit-1/actions/io.github.maremon7415.Obsidra.policy").strip()
+    machine.succeed(f"test -x {helper}")
+    said = machine.fail(f"su alice -c 'echo | /run/wrappers/bin/pkexec {helper}' 2>&1")
+    assert "Not authorized" in said, said
     machine.sleep(2)
     machine.send_chars("visit > /tmp/said 2>&1; touch /tmp/over\n")
     machine.wait_for_file("/tmp/over", timeout=120)

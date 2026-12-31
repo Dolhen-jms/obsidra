@@ -9344,10 +9344,6 @@ msgid "This is a private copy. You are asked before it replaces the original."
 msgstr "এটি আপনার নিজের কপি। আসলটির জায়গায় বসানোর আগে আপনাকে জিজ্ঞেস করা হবে।"
 
 #: crates/obsidra/src/transfers/admin.rs
-msgid "Working as administrator needs polkit. Switch it on in the configuration of your system: security.polkit.enable = true"
-msgstr ""
-
-#: crates/obsidra/src/transfers/admin.rs
 msgid "You changed your copy. Saving replaces {file} for everyone who uses this computer."
 msgstr "আপনি কপিটি বদলেছেন। সেভ করলে এই কম্পিউটারের সবার জন্য {file} বদলে যাবে।"
 
