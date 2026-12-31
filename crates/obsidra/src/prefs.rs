@@ -626,7 +626,7 @@ pub fn about(window: &Window) {
     adw::AboutDialog::builder()
         .application_name("Obsidra")
         .application_icon(crate::APP_ID)
-        .version(env!("CARGO_PKG_VERSION"))
+        .version(env!("OBSIDRA_VERSION"))
         .comments(t!("A fast file manager for Linux"))
         .license_type(gtk::License::MitX11)
         .build()

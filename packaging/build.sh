@@ -29,7 +29,7 @@ if [ "${1:-}" != --inside ]; then
         -v "$crates:/opt/cargo/registry" -v "$PWD:/src" obsidra-appimage nice -n 19 packaging/build.sh --inside
 fi
 
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+version=$(packaging/version.sh)
 arch=$(uname -m)
 case $arch in x86_64) deb=amd64 ;; aarch64) deb=arm64 ;; *) deb=$arch ;; esac
 export CARGO_TARGET_DIR=target/dist
@@ -52,10 +52,10 @@ cat > "$root/DEBIAN/control" <<C
 Package: obsidra
 Version: $version
 Architecture: $deb
-Maintainer: maremon7415 <maremon7415@users.noreply.github.com>
+Maintainer: Dolhen-jms <Dolhen-jms@users.noreply.github.com>
 Section: utils
 Priority: optional
-Homepage: https://github.com/maremon7415/obsidra
+Homepage: https://github.com/Dolhen-jms/obsidra
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: $libraries, libgtk-4-1 (>= 4.14), libadwaita-1-0 (>= 1.5), librsvg2-common, libgles2, adwaita-icon-theme, shared-mime-info
 Recommends: glycin-loaders, pkexec, acl, bubblewrap, gvfs, gvfs-backends, gvfs-fuse, udisks2, libvte-2.91-gtk4-0, libsqlite3-0, libmpv2 | libgtk-4-media-gstreamer, ffmpeg, webp-pixbuf-loader, heif-gdk-pixbuf, poppler-utils, ffmpegthumbnailer, libarchive-tools, xdg-utils
@@ -78,7 +78,7 @@ Version: $version
 Release: 1
 Summary: $summary
 License: MIT
-URL: https://github.com/maremon7415/obsidra
+URL: https://github.com/Dolhen-jms/obsidra
 AutoProv: no
 Requires: (gtk4 >= 4.14 or libgtk-4-1 >= 4.14), (libadwaita >= 1.5 or libadwaita-1-0 >= 1.5), (librsvg2 or gdk-pixbuf-loader-rsvg), adwaita-icon-theme, shared-mime-info
 # Newer systems read every picture through this, and their library does not ask for it.

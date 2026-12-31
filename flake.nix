@@ -3,11 +3,15 @@
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
-  outputs = { nixpkgs, ... }:
+  outputs = { self, nixpkgs, ... }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAll = f: nixpkgs.lib.genAttrs systems (s: f nixpkgs.legacyPackages.${s});
     in {
+      packages = forAll (pkgs: { default = pkgs.callPackage ./nix/package.nix { }; });
+      checks = forAll (pkgs: { package = self.packages.${pkgs.stdenv.hostPlatform.system}.default; });
+      nixosModules.default = import ./nix/module.nix self;
+
       devShells = forAll (pkgs:
         let
           # Loaded with dlopen, so the linker does not know them: terminal, films, databases, Vulkan.

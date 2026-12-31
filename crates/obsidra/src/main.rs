@@ -91,7 +91,7 @@ fn main() -> glib::ExitCode {
     flag(glib::OPTION_REMAINING, glib::OptionArg::FilenameArray, t!("Folders or addresses to open"), Some(t!("[FOLDER…]")));
     app.connect_handle_local_options(|_, options| {
         if options.contains("version") {
-            println!("obsidra {}", env!("CARGO_PKG_VERSION"));
+            println!("obsidra {}", env!("OBSIDRA_VERSION"));
             return std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS);
         }
         std::ops::ControlFlow::Continue(())
