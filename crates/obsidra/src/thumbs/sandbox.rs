@@ -18,8 +18,8 @@ const OUTPUT: u64 = 256 << 20;
 const SAID: &str = "said";
 
 /// What every program needs to start, and nobody's own files.
-const SEEN: [&str; 15] = [
-    "/usr", "/bin", "/sbin", "/lib", "/lib64", "/opt", "/nix/store", "/gnu/store", "/etc/fonts", "/etc/alternatives", "/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/libreoffice", "/var/cache/fontconfig",
+const SEEN: [&str; 16] = [
+    "/usr", "/bin", "/sbin", "/lib", "/lib64", "/opt", "/nix/store", "/run/current-system/sw", "/gnu/store", "/etc/fonts", "/etc/alternatives", "/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/libreoffice", "/var/cache/fontconfig",
 ];
 
 /// Installed is not enough: some distributions forbid what it needs.
@@ -87,7 +87,7 @@ impl Desk {
                 c
             }
         };
-        command.args(args).env_clear().env("PATH", "/usr/local/bin:/usr/bin:/bin").env("HOME", &self.dir).env("XDG_RUNTIME_DIR", &self.dir).env("TMPDIR", &self.dir);
+        command.args(args).env_clear().env("PATH", "/usr/local/bin:/usr/bin:/bin:/run/current-system/sw/bin").env("HOME", &self.dir).env("XDG_RUNTIME_DIR", &self.dir).env("TMPDIR", &self.dir);
         for keep in ["LANG", "LC_ALL", "LC_CTYPE", "XDG_DATA_DIRS"] {
             if let Some(value) = std::env::var_os(keep) {
                 command.env(keep, value);
