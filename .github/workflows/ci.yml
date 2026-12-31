@@ -51,6 +51,17 @@ jobs:
       - run: just check audit
         if: matrix.step == 'check'
 
+  # The package for NixOS. What it does not find in the cache of nixpkgs it builds.
+  nix:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32
+      - run: nix flake check --print-build-logs
+
   nixos:
     if: github.event_name == 'push'
     runs-on: [self-hosted, nixos]
@@ -59,3 +70,4 @@ jobs:
         with:
           persist-credentials: false
       - run: nix develop -c just ci
+      - run: nix build --no-link --print-build-logs
