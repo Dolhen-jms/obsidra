@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.1 (2026-12-31)
+
+### New
+
+- **An accent colour of your own:** a new dot after the swatches in Preferences opens the colour chooser, and the whole app takes the colour. Thanks to @qwerty2824qq-lab.
+
+### Fixed
+
+- The accent dots in Preferences and the folder colour dots could not be seen.
+
 ## 0.3.0 (2026-12-24)
 
 Faster everywhere, films on the graphics card, and tools for people who write code, take photos, design or cut films.

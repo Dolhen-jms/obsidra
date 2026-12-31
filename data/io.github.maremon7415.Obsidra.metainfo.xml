@@ -51,6 +51,12 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.1" date="2026-12-31">
+      <description>
+        <p>An accent colour of your own, and the colour dots that could not be seen are back.</p>
+        <p xml:lang="bn">নিজের পছন্দের অ্যাকসেন্ট রং, আর যে রঙের ডটগুলো দেখা যাচ্ছিল না সেগুলো ফিরে এসেছে।</p>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-24">
       <description>
         <p>Faster everywhere, films on the graphics card, and tools for people who write code, take photos, design or cut films.</p>

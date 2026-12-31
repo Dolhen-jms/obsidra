@@ -13581,6 +13581,10 @@ msgid "folder;manager;explore;disk;filesystem;archive;zip;"
 msgstr ""
 
 #: data/io.github.maremon7415.Obsidra.metainfo.xml
+msgid "An accent colour of your own, and the colour dots that could not be seen are back."
+msgstr ""
+
+#: data/io.github.maremon7415.Obsidra.metainfo.xml
 msgid "Browse and organise your files, fast"
 msgstr ""
 

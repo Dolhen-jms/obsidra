@@ -6415,7 +6415,7 @@ msgstr "লগ আউট করে আবার লগ ইন করলে অ�
 
 #: crates/obsidra/src/prefs.rs
 msgid "Own colour"
-msgstr ""
+msgstr "নিজের রং"
 
 #: crates/obsidra/src/prefs.rs
 msgid "PDF, Word, sheets, books, letters, databases, 3D models and more"
@@ -13579,6 +13579,10 @@ msgstr "ফাইল ম্যানেজার"
 #: data/io.github.maremon7415.Obsidra.desktop
 msgid "folder;manager;explore;disk;filesystem;archive;zip;"
 msgstr "ফোল্ডার;ফাইল;ম্যানেজার;ডিস্ক;আর্কাইভ;folder;manager;explore;disk;filesystem;archive;zip;"
+
+#: data/io.github.maremon7415.Obsidra.metainfo.xml
+msgid "An accent colour of your own, and the colour dots that could not be seen are back."
+msgstr "নিজের পছন্দের অ্যাকসেন্ট রং, আর যে রঙের ডটগুলো দেখা যাচ্ছিল না সেগুলো ফিরে এসেছে।"
 
 #: data/io.github.maremon7415.Obsidra.metainfo.xml
 msgid "Browse and organise your files, fast"
